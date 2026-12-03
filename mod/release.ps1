@@ -7,7 +7,10 @@ $game = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $tag = "v$version"
 
-& gh release view $tag --repo patatties/fifa98-online *> $null
+$ErrorActionPreference = 'Continue'
+& gh release view $tag --repo patatties/fifa98-online 2>&1 | Out-Null
+$exists = $LASTEXITCODE -eq 0
+$ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -eq 0) { throw "Release $tag exists already: raise mod\VERSION first" }
 if (git -C $game status --porcelain) { throw 'Commit your changes first (the release is built from what is in git)' }
 
