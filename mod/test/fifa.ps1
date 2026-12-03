@@ -66,8 +66,8 @@ function Set-Placement {
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $w = $r.R - $r.L; $i = if ($env:FIFA_IDX) { [int]$env:FIFA_IDX } else { 0 }
   # left half of the primary screen: instance 0 in the top half, instance 1 in the bottom half,
-  # both right-aligned against the middle of the screen (VS Code lives on the right half)
-  $x = $wa.X + [int]($wa.Width / 2) - $w
+  # both left-aligned against the left edge of the screen (VS Code lives on the right half)
+  $x = $wa.X
   $y = $wa.Y + $i * [int]($wa.Height / 2)
   [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
 }
