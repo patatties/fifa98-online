@@ -2,8 +2,11 @@
 /*
 !/.gitignore
 !/README.md
+!/goal.md
 !/to-do.md
 !/mod/
 
 /mod/**/bin/
 /mod/**/obj/
+/mod/tools/llvm-mingw/
+/mod/**/build/

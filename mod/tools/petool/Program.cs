@@ -100,6 +100,37 @@ switch (mode)
     case "dis":
         pe.Dis(Convert.ToUInt32(args[2], 16), int.Parse(args[3]));
         break;
+    case "dd":
+    {
+        // dd <exe> <hexVA> <count>: dump dwords, showing strings they point to
+        uint a = Convert.ToUInt32(args[2], 16);
+        for (int i = 0; i < int.Parse(args[3]); i++)
+        {
+            uint va = a + (uint)i * 4, v = BitConverter.ToUInt32(pe.D, (int)pe.Off(va - pe.ImageBase));
+            Console.WriteLine($"{va:X8} {v:X8} {pe.StrAt(v)}");
+        }
+        break;
+    }
+    case "refs":
+    {
+        // refs <exe> <hexVA> [before] [after]: places that contain this VA as a dword
+        uint t = Convert.ToUInt32(args[2], 16);
+        int before = args.Length > 3 ? int.Parse(args[3]) : 0, after = args.Length > 4 ? int.Parse(args[4]) : 0;
+        foreach (var va in pe.FindRefs(t)) { Console.WriteLine($"===== ref at {va:X8}"); if (before + after > 0) pe.Dis(va - (uint)before, before + after); }
+        break;
+    }
+    case "str":
+    {
+        // str <exe> <hexVA> <count>: dump consecutive C strings
+        uint a = Convert.ToUInt32(args[2], 16);
+        for (int i = 0; i < int.Parse(args[3]); i++)
+        {
+            long o = pe.Off(a - pe.ImageBase); int e = (int)o; while (pe.D[e] != 0) e++;
+            Console.WriteLine($"{a:X8} {Encoding.Latin1.GetString(pe.D, (int)o, e - (int)o)}");
+            a += (uint)(e - o + 1);
+        }
+        break;
+    }
 }
 
 class Pe
@@ -133,6 +164,13 @@ class Pe
     }
     public long Off(uint rva) { foreach (var s in Secs) if (rva >= s.va && rva < s.va + Math.Max(s.vsize, s.rsize)) return rva - s.va + s.raw; throw new Exception($"rva {rva:X}"); }
     public uint VaOfOff(long off) { foreach (var s in Secs) if (off >= s.raw && off < s.raw + s.rsize) return (uint)(off - s.raw + s.va + ImageBase); return 0; }
+    public string StrAt(uint va)
+    {
+        if (va < ImageBase) return "";
+        long o; try { o = Off(va - ImageBase); } catch { return ""; }
+        int e = (int)o; while (e < D.Length && D[e] != 0 && D[e] >= 32 && D[e] < 127) e++;
+        return e < D.Length && D[e] == 0 && e - o >= 3 ? "\"" + Encoding.ASCII.GetString(D, (int)o, e - (int)o) + "\"" : "";
+    }
     string CStr(long o) { int e = (int)o; while (D[e] != 0) e++; return Encoding.ASCII.GetString(D, (int)o, e - (int)o); }
     public IEnumerable<uint> FindBytes(byte[] b)
     {

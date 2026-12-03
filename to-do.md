@@ -21,11 +21,18 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 ## To do – multiplayer in-game (Steam + LAN)
 
 ### Research
-- [ ] Map the game's network layer: transport abstraction around `openpacketconnection`, `win\ipx.c` (`ipxopensocket`, `WINIPXSend`, `WINIPXRecv`, `WINIPXFlush`), serial/modem code (`comm/modems.cfg`)
-- [ ] Find the network menu (which transport options exist, where the menu text lives: exe or `FEPACK`/`COMMON` data)
-- [ ] Packet format/size limits (`openpacketconnection - PACKETSIZE IS GREATER THAN TRANSPORT LAYER'S MAXIMUM`), max players, how host/join and player discovery work over IPX
-- [ ] Native 32-bit toolchain without installing anything system-wide (llvm-mingw portable or similar)
-- [ ] Steam: 32-bit `steam_api.dll`, AppID 480 (Spacewar), flat API via `GetProcAddress` (no SDK headers needed)
+- [x] Network layer mapped. Transport registry: descriptors at `006134B0[]`, state blocks at `00613490[]`, count `0055D34C`.
+      IPX descriptor at `0055D354`: name, 16-byte GUID, then Watcom-convention function table
+      (+14 init/WSAStartup, +18 shutdown, +1C open `004B3A78`, +20 close, +28 advertise (SAP host thread `00513230`),
+      +2C stop advertising, +30 query games (SAP query `00512DD0`), +4C data ready, +50 send `004B3E54`, +54 recv `004B3F8C`, ...).
+      IPX registers once in `004B4180`, called from network menu init `00437957`. openpacketconnection picks the transport by GUID.
+- [x] Menu: the protocol list is built from the registry (`getnetservices` → `SERVICELIST`, currently only "IPX");
+      found games go into `GAMELIST` (max 32). Menu screens are `FEPACK/MODNET.ALL`, `MN*.ALL`; texts in `COMMON/FC*.BIN`.
+- [x] Winsock use: only AF_IPX datagram sockets (`socket/bind/getsockname/setsockopt/ioctlsocket/sendto/recvfrom/select/closesocket`),
+      import thunks at `0053E9B6..0053EA1C`, IAT `0053F5DC..0053F60C`. Discovery = Novell SAP (socket `0x452`, service type `0x8BE`).
+      Receive buffer `0x11C` bytes.
+- [x] Toolchain: llvm-mingw 20261202 portable in `mod/tools/llvm-mingw` (gitignored)
+- [x] Steam: local 32-bit `steam_api.dll` (2026) exports the flat API incl. `ISteamNetworkingMessages`, Matchmaking v009, ManualDispatch
 
 ### Build
 - [ ] Our own `fifa98net.dll`, loaded by the exe (extend the entry stub), replacing the IPX transport functions
