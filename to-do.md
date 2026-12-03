@@ -80,12 +80,16 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 - [x] Alt+Tab / Windows key work again (game's WH_KEYBOARD hook not installed); cursor recentring only while the game window is active
 - [x] Player name: random 1998 star at every start; a typed name holds for that session only (2026-12-04)
 - Findings shared cursor: menus are lockstep; every PC sends the raw input of all its controllers in `EA dat` packets (95 bytes). The mouse is a controller: packed `x | y << 10` (10-bit fields) by the controller code `0043C9xx-0043CA72`; mouse state in `600394` (x) / `600390` (y) / `60039C` (buttons), WM_MOUSE* handlers `475830`/`475880` → `004919E4`
-- [ ] **Shared cursor**: after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
+- [x] Step 1 (2026-12-04): only the cursor owner (host) sees the menu cursor in a network game; menu logic unchanged. Facts: per-PC input records `5E02C0` (10 bytes, index = PC), cursor owner `5E0320`, net game `5C4848`, this PC `[5C4998]+6C`, master `5C4840`; owner functions `441170`/`4411A0`; FE input loop `43EF5B`; cursor draw `4436A0`/`4436F0`
+- [ ] Step 2: each player controls his own side (Team Select team, Controller Select controller) - needs per-screen ownership (`441150`/`441160` set the owner per screen)
+- [ ] Joiner cannot leave the lobby (his clicks are not the owner's; letting them count would make every PC press it). Needs a local 'leave' action
+- [ ] **Shared cursor** (original note): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
 - [ ] Not seen in the LAN test (test clicks were window messages, cursor sync was not checked) – add a check to `mod/test/lan2.ps1`
 
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
+
 
 
 
