@@ -1,0 +1,21 @@
+# Patches for fifartwc.exe (FIFA: Road to World Cup 98, 1,616,384 bytes)
+# Apply to the ORIGINAL exe (fifartwc_origineel.exe) with mod\build.ps1.
+# Format: <VA hex | @fileoffset hex>  <expected bytes>  <new bytes>   # comment
+
+# --- Memory check: GlobalMemoryStatus overflows with >2 GB RAM -> "initmem - INSUFFICIENT MEMORY"
+# Each helper returns one field of MEMORYSTATUS; force sane constants (512 MB, total-6 MB).
+004C7180  51525583EC20  B800000020C3   # avail pagefile  -> mov eax,20000000h; ret
+004C723C  515283EC2089  B800000020C3   # total phys      -> mov eax,20000000h; ret
+004C7260  515283EC2089  B800000020C3   # avail phys      -> mov eax,20000000h; ret
+004C7284  515283EC2CBA  B80000A01FC3   # total phys-6MB  -> mov eax,1FA00000h; ret
+
+# --- 3D card: HKLM\SOFTWARE\EA SPORTS\FIFA RTWC 98 "3D Card" missing -> software DirectDraw mode.
+# Function returns 1 for "Voodoo"/"Voodoo Rush"; always return 1 so Glide (dgVoodoo) is used.
+0040D5C0  5281EC000100  B801000000C3   # mov eax,1; ret
+
+# --- Single CPU affinity: intro videos deadlock on multi-core CPUs.
+# Code cave at end of AUTO section (zero padding): SetProcessAffinityMask(-1, 1), then jump to original entry 0047CBF2.
+0053EB00  00000000000000000000000000000000000000000000000000000000000000000000000000000000  6068C0EB5300FF15DCF4530068D0EB530050FF15E8F4530085C074066A016AFFFFD061E9CAE0F3FF
+0053EBC0  00000000000000000000000000  6B65726E656C33322E646C6C00   # "kernel32.dll"
+0053EBD0  0000000000000000000000000000000000000000000000  53657450726F63657373416666696E6974794D61736B00   # "SetProcessAffinityMask"
+@98       F2CB0700  00EB1300   # PE entry point RVA 0007CBF2 -> 0013EB00 (stub)
