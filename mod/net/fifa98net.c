@@ -35,6 +35,12 @@
 #define IPX_OPEN        0x004B3A78              // descriptor +1C
 #define REGISTER_CALL   0x00437957              // "call 004B4180" (register IPX) in network menu init
 #define SINGLE_INSTANCE_JNE 0x0047860A          // "jne" after CreateMutexA/GetLastError()==ERROR_ALREADY_EXISTS
+#define NET_GAME            (*(volatile int *)0x005C4848)   // a network session is running
+#define NET_MASTER          (*(volatile int *)0x005C4840)   // index of the master (host) PC
+#define NET_SELF_PTR        (*(volatile uint8_t **)0x005C4998) // [+6C] = index of this PC
+#define CURSOR_OWNER        (*(volatile int *)0x005E0320)   // PC whose input drives the menu cursor
+static int local_machine(void) { return NET_SELF_PTR ? *(volatile int *)(NET_SELF_PTR + 0x6C) : 0; }
+int cursor_hidden(void);
 
 // Winsock IAT slots of fifartwc.exe (WSOCK32.dll, imported by ordinal)
 #define IAT_SELECT      0x0053F5DC
@@ -526,6 +532,11 @@ static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_so
 
 static void net_poll(void)
 {
+    static int la = -1, lo = -1, ll = -1, lm = -1;    // menu cursor ownership (logged on change)
+    if (NET_GAME != la || CURSOR_OWNER != lo || local_machine() != ll || NET_MASTER != lm) {
+        la = NET_GAME; lo = CURSOR_OWNER; ll = local_machine(); lm = NET_MASTER;
+        logf("menu: net game %d, cursor owner %d, this PC %d, master %d%s", la, lo, ll, lm, cursor_hidden() ? " -> cursor hidden here" : "");
+    }
     lan_poll();
     steam_poll();
 }
@@ -789,6 +800,58 @@ static int patch_bytes(uintptr_t addr, const void *bytes, size_t n)
 
 static void patch_iat(uintptr_t slot, void *fn) { patch_bytes(slot, &fn, 4); }
 
+// ---------------------------------------------------------------- one cursor per player
+// Menus in a network game are lockstep: every PC runs the same menus on the same input. The menu
+// cursor follows one PC, the "cursor owner" (5E0320, the host = 0 unless a screen hands it to a
+// player). Every other PC used to show that remote cursor moving. We keep all menu logic as it is
+// (needed for sync) and only skip drawing the cursor on PCs that do not own it.
+#define CALL_DRAW_CURSOR  0x0043E6C1          // call 004436A0 (draw menu cursor)
+#define CALL_DRAW_CURSOR2 0x0043E889          // call 004436F0 (draw menu cursor, other path)
+
+// hidden while the network game (lockstep menus) runs and another PC owns the menu cursor;
+// in the lobby every PC uses its own input (exe patch at 00441180)
+int cursor_hidden(void)
+{
+    int self = local_machine();
+    return NET_GAME && CURSOR_OWNER != self;
+}
+
+// Watcom register arguments (eax, edx) must reach the original untouched.
+__attribute__((naked)) static void draw_cursor_thunk(void)
+{
+    __asm__("pushal\n\t"
+            "call _cursor_hidden\n\t"
+            "testl %eax, %eax\n\t"
+            "popal\n\t"
+            "jnz 1f\n\t"
+            "pushl $0x004436A0\n\t"
+            "ret\n"
+            "1:\n\t"
+            "ret");
+}
+
+__attribute__((naked)) static void draw_cursor2_thunk(void)
+{
+    __asm__("pushal\n\t"
+            "call _cursor_hidden\n\t"
+            "testl %eax, %eax\n\t"
+            "popal\n\t"
+            "jnz 1f\n\t"
+            "pushl $0x004436F0\n\t"
+            "ret\n"
+            "1:\n\t"
+            "ret");
+}
+
+static void patch_call(uintptr_t at, void *to, uintptr_t expect_target)
+{
+    int32_t rel; memcpy(&rel, (void *)(at + 1), 4);
+    if (*(uint8_t *)at != 0xE8 || at + 5 + rel != expect_target) { logf("patch_call %08lX: unexpected code", (unsigned long)at); return; }
+    uint8_t call[5] = { 0xE8 };
+    rel = (int32_t)((uintptr_t)to - (at + 5)); memcpy(call + 1, &rel, 4);
+    patch_bytes(at, call, 5);
+}
+
 // ---------------------------------------------------------------- desktop friendliness
 // The game installs a keyboard hook (004754xx) that swallows Alt+Tab, Alt/Ctrl+Esc, the Windows keys,
 // the menu key and PrintScreen; we accept the call but install nothing. And when the mouse is a
@@ -837,6 +900,8 @@ static void install(void)
     patch_iat(IAT_SETWINDOWSHOOKEXA, (void *)my_SetWindowsHookExA);
     patch_iat(IAT_UNHOOKWINDOWSHOOKEX, (void *)my_UnhookWindowsHookEx);
     patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
+    patch_call(CALL_DRAW_CURSOR, (void *)draw_cursor_thunk, 0x004436A0);
+    patch_call(CALL_DRAW_CURSOR2, (void *)draw_cursor2_thunk, 0x004436F0);
 
     // Test aid: FIFA98_MULTI=1 allows a second game instance on this PC (LAN tests).
     // The game creates a mutex and quits if it already exists ("cmp eax,0B7h; jne" -> "jmp").

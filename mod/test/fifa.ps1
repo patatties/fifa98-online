@@ -148,6 +148,10 @@ switch ($cmd) {
     }
     'ok'
   }
+  'pixel' {
+    # pixel <x> <y>: "R G B" of the game window at 640x480 coordinates
+    $p = Get-GamePixel ([int]$rest[0]) ([int]$rest[1]); "$($p.R) $($p.G) $($p.B)"
+  }
   'move' {
     # move <x> <y>: WM_MOUSEMOVE only (640x480 game coordinates)
     $h = (Get-Win).MainWindowHandle
@@ -171,6 +175,7 @@ switch ($cmd) {
     'stopped, fullscreen restored'
   }
 }
+
 
 
 
