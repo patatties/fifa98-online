@@ -104,6 +104,16 @@ switch ($cmd) {
     if (Get-Process fifartwc | Select-Object -Skip 1) { $env:FIFA_IDX = 1 }; Set-Placement; 'started (volume is set by tomenu as soon as there is sound)'
   }
   'place' { Set-Placement; 'placed' }
+  'type' {
+    # type <text>: WM_KEYDOWN/WM_CHAR/WM_KEYUP per character (window messages)
+    $h = (Get-Win).MainWindowHandle
+    foreach ($ch in (($rest -join ' ').ToCharArray())) {
+      $vk = [int][char]([string]$ch).ToUpper(); $sc = [W]::MapVirtualKey($vk, 0)
+      [W]::PostMessage($h, 0x102, [IntPtr][int]$ch, [IntPtr](1 -bor ($sc -shl 16))) | Out-Null
+      Start-Sleep -Milliseconds 120
+    }
+    'typed'
+  }
   'tomenu' {
     # skip the EA logo and the trailer straight away (space, plus a click) until the main menu shows
     $sw = [Diagnostics.Stopwatch]::StartNew(); $volSet = $false
@@ -152,6 +162,8 @@ switch ($cmd) {
     'stopped, fullscreen restored'
   }
 }
+
+
 
 
 
