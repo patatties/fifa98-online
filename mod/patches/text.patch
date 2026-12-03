@@ -1,0 +1,124 @@
+# Interface texts for COMMON/FC<LANG>.BIN (FCLG string tables, strings looked up by index).
+# Applied by mod/build.ps1 (petool langpatch) to the originals kept in _original\COMMON.
+# Format: <index> <LANG> <new text>      LANG = ENG DUT GER FRE SPA ITA SWE (JAP untouched)
+# Goal: modern multiplayer wording; modem/serial/"machine"/"master/slave" terms go away.
+
+# Main menu item "Modem/Network" and the multiplayer screen titles
+1068 ENG Multiplayer
+1068 DUT Multiplayer
+1068 GER Mehrspieler
+1068 FRE Multijoueur
+1068 SPA Multijugador
+1068 ITA Multigiocatore
+1068 SWE Flerspelare
+1069 ENG Multiplayer
+1069 DUT Multiplayer
+1069 GER Mehrspieler
+1069 FRE Multijoueur
+1069 SPA Multijugador
+1069 ITA Multigiocatore
+1069 SWE Flerspelare
+1070 ENG Multiplayer game out of sync
+1070 DUT Multiplayerspel loopt niet meer synchroon
+1070 GER Mehrspieler-Spiel nicht mehr synchron
+1070 FRE Partie multijoueur désynchronisée
+1070 SPA Partida multijugador desincronizada
+1070 ITA Partita multigiocatore non sincronizzata
+1070 SWE Flerspelarspelet är inte synkat
+
+# "Network Connect" button and the game browser screen
+1143 ENG Play Online
+1143 DUT Online spelen
+1143 GER Online spielen
+1143 FRE Jouer en ligne
+1143 SPA Jugar en línea
+1143 ITA Gioca online
+1143 SWE Spela online
+1144 ENG Find or host a game
+1144 DUT Zoek of host een spel
+1144 GER Spiel suchen oder hosten
+1144 FRE Trouver ou héberger une partie
+1144 SPA Buscar o crear una partida
+1144 ITA Trova o ospita una partita
+1144 SWE Hitta eller skapa ett spel
+913 ENG Host Game
+913 DUT Spel hosten
+913 GER Spiel hosten
+913 FRE Héberger
+913 SPA Crear partida
+913 ITA Ospita partita
+913 SWE Skapa spel
+935 ENG Join Game
+935 DUT Meedoen
+935 GER Beitreten
+935 FRE Rejoindre
+935 SPA Unirse
+935 ITA Partecipa
+935 SWE Gå med
+1145 ENG Network
+1145 DUT Netwerk
+1145 GER Netzwerk
+1145 FRE Réseau
+1145 SPA Red
+1145 ITA Rete
+1145 SWE Nätverk
+1171 ENG No games found.
+1171 DUT Geen spellen gevonden.
+1171 GER Keine Spiele gefunden.
+1171 FRE Aucune partie trouvée.
+1171 SPA No se encontraron partidas.
+1171 ITA Nessuna partita trovata.
+1171 SWE Inga spel hittades.
+
+# "Machine Name" -> player name
+1011 ENG Player Name
+1011 DUT Spelersnaam
+1011 GER Spielername
+1011 FRE Nom du joueur
+1011 SPA Nombre del jugador
+1011 ITA Nome giocatore
+1011 SWE Spelarnamn
+1012 ENG Player Name
+1012 DUT Spelers
+1012 GER Spielername
+1012 FRE Nom du joueur
+1012 SPA Nombre del jugador
+1012 ITA Nome giocatore
+1012 SWE Spelarnamn
+
+# Lobby (was "Master-Initiate Menu" / "Slave-Join Menu")
+1020 ENG Lobby
+1020 DUT Lobby
+1020 GER Lobby
+1020 FRE Salon
+1020 SPA Sala
+1020 ITA Lobby
+1020 SWE Lobby
+1633 ENG Lobby
+1633 DUT Lobby
+1633 GER Lobby
+1633 FRE Salon
+1633 SPA Sala
+1633 ITA Lobby
+1633 SWE Lobby
+1054 ENG Chat
+1054 DUT Chat
+1054 GER Chat
+1054 FRE Discussion
+1054 SPA Chat
+1054 ITA Chat
+1054 SWE Chatt
+682 ENG Kick Player
+682 DUT Speler verwijderen
+682 GER Spieler entfernen
+682 FRE Exclure le joueur
+682 SPA Expulsar jugador
+682 ITA Espelli giocatore
+682 SWE Sparka spelare
+683 ENG Kick this player?
+683 DUT Deze speler verwijderen?
+683 GER Diesen Spieler entfernen?
+683 FRE Exclure ce joueur ?
+683 SPA ¿Expulsar a este jugador?
+683 ITA Espellere questo giocatore?
+683 SWE Sparka den här spelaren?

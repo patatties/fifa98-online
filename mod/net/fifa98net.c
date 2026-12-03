@@ -146,11 +146,35 @@ static void trace(const char *dir, const uint8_t *sn, uint16_t ss, const uint8_t
     logf("%s %s:%04X -> %s:%04X len %d: %s", dir, nodestr(sn), ntohs(ss), nodestr(dn), ntohs(ds), len, hex);
 }
 
+static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_sock, const uint8_t *data, int len);
+
+// SAP agent. The host's SAP thread answers "find games" queries, but the game runs on one CPU core
+// and that thread often gets its turn only after ~1 s, longer than a joining player waits. So we
+// remember the host's own SAP advertisement and answer queries for it right away, like an IPX router.
+#define SAP_SOCK_N  htons(0x452)
+static uint8_t g_sap_ad[MAX_PAYLOAD];
+static int g_sap_len;
+
+static void sap_note_send(uint16_t src_sock, const uint8_t *data, int len)
+{
+    if (src_sock != SAP_SOCK_N || len < 4 || len > MAX_PAYLOAD || data[0] != 0 || data[1] != 2) return;
+    if (len != g_sap_len || memcmp(g_sap_ad, data, len)) logf("SAP agent: advertising (%d bytes)", len);
+    memcpy(g_sap_ad, data, len); g_sap_len = len;
+}
+
+static void sap_answer(const uint8_t *src_node, uint16_t src_sock, uint16_t dst_sock, const uint8_t *data, int len)
+{
+    if (dst_sock != SAP_SOCK_N || !g_sap_len || len < 4 || data[0] != 0 || data[1] != 1) return;
+    if (memcmp(data + 2, g_sap_ad + 2, 2)) return;           // other service type
+    net_send(src_node, src_sock, SAP_SOCK_N, g_sap_ad, g_sap_len);
+}
+
 static void deliver(const uint8_t *src_node, uint16_t src_sock, const uint8_t *dst_node, uint16_t dst_sock,
                     const uint8_t *data, int len)
 {
     if (memcmp(dst_node, g_node, 6) && memcmp(dst_node, BCAST, 6)) return;
     trace("RECV", src_node, src_sock, dst_node, dst_sock, data, len);
+    sap_answer(src_node, src_sock, dst_sock, data, len);
     for (int i = 0; i < MAX_SOCKS; i++) {
         vsock_t *v = &g_socks[i];
         if (!v->used || v->port != dst_sock) continue;
@@ -246,8 +270,25 @@ static void lan_poll(void)
         }
 }
 
+// Sends one IPX packet from this node over the active network (or to ourselves).
+static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_sock, const uint8_t *data, int len)
+{
+    trace("SEND", g_node, src_sock, dst_node, dst_sock, data, len);
+    if (!memcmp(dst_node, g_node, 6)) { deliver(g_node, src_sock, g_node, dst_sock, data, len); return; }
+    wirehdr_t h = { WIRE_MAGIC, WIRE_VER, 0, { 0 }, src_sock, { 0 }, dst_sock };
+    memcpy(h.src_node, g_node, 6); memcpy(h.dst_node, dst_node, 6);
+    if (g_mode == MODE_LAN) lan_send(&h, data, len);
+}
+
 static void net_poll(void)
 {
+    // debug: report gaps > 200 ms between the game's network calls (per thread, two threads)
+    static DWORD last[2], tid[2];
+    DWORD me = GetCurrentThreadId(), now = GetTickCount();
+    int k = tid[0] == me ? 0 : tid[1] == me ? 1 : !tid[0] ? 0 : 1;
+    if (tid[k] != me) { tid[k] = me; last[k] = now; }
+    if (now - last[k] > 200) logf("poll gap %lu ms on thread %lu", now - last[k], me);
+    last[k] = now;
     if (g_mode == MODE_LAN) lan_poll();
 }
 
@@ -258,6 +299,20 @@ static int net_ready(void)
 }
 
 // ---------------------------------------------------------------- Winsock replacements
+
+// While a network session is open the game may use two CPU cores. The exe pins itself to one core
+// (intro videos deadlock on multi-core); on one core the host's network thread is starved for up to
+// a second, longer than a joining player waits.
+static void set_cores(int open_socks)
+{
+    DWORD_PTR proc, sys;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys)) return;
+    DWORD_PTR want = sys & -sys;                         // lowest core
+    if (open_socks) { DWORD_PTR rest = sys & ~want; if (rest) want |= rest & -rest; }   // + next core
+    if (want != proc) { SetProcessAffinityMask(GetCurrentProcess(), want); logf("CPU cores: %s", open_socks ? "2 (network open)" : "1"); }
+}
+
+static int open_count(void) { int n = 0; for (int i = 0; i < MAX_SOCKS; i++) n += g_socks[i].used; return n; }
 
 static int fail(int err) { WSASetLastError(err); return SOCKET_ERROR; }
 
@@ -270,6 +325,7 @@ static SOCKET WSAAPI my_socket(int af, int type, int proto)
     else {
         for (int i = 0; i < MAX_SOCKS; i++)
             if (!g_socks[i].used) { memset(&g_socks[i], 0, sizeof g_socks[i]); g_socks[i].used = 1; r = SOCK_BASE + i; break; }
+        if (r != INVALID_SOCKET) set_cores(1);
         if (r == INVALID_SOCKET) WSASetLastError(WSAEMFILE);
     }
     logf("socket(%d,%d,%d) = %08X  [from %p]", af, type, proto, (unsigned)r, __builtin_return_address(0));
@@ -351,11 +407,8 @@ static int WSAAPI my_sendto(SOCKET s, const char *buf, int len, int flags, const
     else if (len > MAX_PAYLOAD) r = fail(WSAEMSGSIZE);
     else {
         if (!v->port) { uint16_t p = htons(g_next_dyn++); v->port = p; }   // implicit bind
-        wirehdr_t h = { WIRE_MAGIC, WIRE_VER, 0, { 0 }, v->port, { 0 }, a->sock };
-        memcpy(h.src_node, g_node, 6); memcpy(h.dst_node, a->node, 6);
-        trace("SEND", g_node, v->port, a->node, a->sock, (const uint8_t *)buf, len);
-        if (!memcmp(a->node, g_node, 6)) deliver(g_node, v->port, g_node, a->sock, (const uint8_t *)buf, len);
-        else if (g_mode == MODE_LAN) lan_send(&h, (const uint8_t *)buf, len);
+        sap_note_send(v->port, (const uint8_t *)buf, len);
+        net_send(a->node, a->sock, v->port, (const uint8_t *)buf, len);
     }
     LeaveCriticalSection(&g_cs);
     return r;
@@ -427,8 +480,10 @@ static int WSAAPI my_closesocket(SOCKET s)
     if (!v) r = fail(WSAENOTSOCK);
     else {
         while (v->head) { pkt_t *p = v->head; v->head = p->next; free(p); }
+        if (v->port == SAP_SOCK_N && g_sap_len) { g_sap_len = 0; logf("SAP agent: stopped advertising"); }
         logf("closesocket(%08X, socket %04X)  [from %p]", (unsigned)s, ntohs(v->port), __builtin_return_address(0));
         memset(v, 0, sizeof *v);
+        if (!open_count()) set_cores(0);
     }
     LeaveCriticalSection(&g_cs);
     return r;
@@ -525,6 +580,93 @@ static void install(void)
     logf("installed");
 }
 
+// ---------------------------------------------------------------- player name
+// USER\network.dat holds the network player name (0x46 bytes) + "FCRC" + CRC.
+// Unless the player typed a name himself, every start picks a random star of the 1998 era.
+// The last generated name is remembered in USER\fifa98net.ini; the game may append " 1", " 2" to it
+// when two players have the same name, which still counts as generated.
+
+#define NAME_SIZE   0x46
+#define CRC_TABLE   ((const uint16_t *)0x0055D0F0)   // the game's CRC16 table (static data)
+
+static const char *const STARS[] = {
+    "Ronaldo", "Zinedine Zidane", "Dennis Bergkamp", "Gabriel Batistuta", "Alessandro Del Piero",
+    "Alan Shearer", "Michael Owen", "David Beckham", "Patrick Kluivert", "Edgar Davids",
+    "Clarence Seedorf", "Marc Overmars", "Paolo Maldini", "Roberto Baggio", "Christian Vieri",
+    "Raul", "Fernando Hierro", "Luis Figo", "Rivaldo", "Roberto Carlos", "Romario", "Bebeto",
+    "Jurgen Klinsmann", "Oliver Bierhoff", "Lothar Matthaus", "Brian Laudrup", "Michael Laudrup",
+    "Peter Schmeichel", "Davor Suker", "Zvonimir Boban", "Gheorghe Hagi", "Marcelo Salas",
+    "Ivan Zamorano", "Jay-Jay Okocha", "Nwankwo Kanu", "Carlos Valderrama", "Jose Luis Chilavert",
+    "Hidetoshi Nakata", "Hristo Stoichkov", "Lilian Thuram", "Marcel Desailly", "Didier Deschamps",
+    "Emmanuel Petit", "Thierry Henry", "George Weah", "Pavel Nedved", "Andriy Shevchenko",
+    "Henrik Larsson", "Jorge Campos", "Ariel Ortega", "Hernan Crespo", "Jari Litmanen",
+    "Gianfranco Zola", "Ryan Giggs", "Paul Scholes", "Jaap Stam", "Edwin van der Sar",
+    "Frank de Boer", "Ronald de Boer", "Phillip Cocu", "Cafu", "Denilson", "Fabien Barthez",
+    "Youri Djorkaeff", "Alessandro Nesta", "Fabio Cannavaro", "Kasey Keller", "Cobi Jones",
+};
+
+static uint32_t name_crc(const uint8_t *p, int n)
+{
+    uint32_t c = 0xFBEA;
+    while (n--) c = (c >> 8) ^ CRC_TABLE[(c ^ *p++) & 0xFF];
+    return c;
+}
+
+static void game_path(char *out, size_t n, const char *rel)
+{
+    char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, sizeof exe);
+    char *slash = strrchr(exe, '\\'); if (slash) slash[1] = 0;
+    snprintf(out, n, "%s%s", exe, rel);
+}
+
+// "Name" or "Name 3" (the game numbers duplicates)
+static int same_or_numbered(const char *name, const char *base)
+{
+    size_t n = strlen(base);
+    if (!n || strncmp(name, base, n)) return 0;
+    if (!name[n]) return 1;
+    if (name[n] != ' ' || !name[n + 1]) return 0;
+    for (const char *p = name + n + 1; *p; p++) if (*p < '0' || *p > '9') return 0;
+    return 1;
+}
+
+static void choose_player_name(void)
+{
+    char dat[MAX_PATH], ini[MAX_PATH], gen[NAME_SIZE] = "";
+    game_path(dat, sizeof dat, "USER\\network.dat");
+    game_path(ini, sizeof ini, "USER\\fifa98net.ini");
+    GetPrivateProfileStringA("player", "generated_name", "", gen, sizeof gen, ini);
+
+    uint8_t buf[NAME_SIZE + 8] = { 0 };
+    char name[NAME_SIZE + 1] = "";
+    FILE *f = fopen(dat, "rb");
+    if (f) {
+        if (fread(buf, 1, sizeof buf, f) == sizeof buf && !memcmp(buf + NAME_SIZE, "FCRC", 4) &&
+            *(uint32_t *)(buf + NAME_SIZE + 4) == name_crc(buf, NAME_SIZE))
+            memcpy(name, buf, NAME_SIZE);
+        else logf("network.dat: missing or bad checksum");
+        fclose(f);
+    }
+    int generated = !name[0] || same_or_numbered(name, "Siljo") || same_or_numbered(name, gen);
+    if (!generated) { logf("player name \"%s\" (set by the player)", name); return; }
+
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    uint32_t r = (uint32_t)t.QuadPart * 2654435761u ^ GetCurrentProcessId();
+    const int n = sizeof STARS / sizeof STARS[0];
+    const char *pick = STARS[r % n];
+    if (!strcmp(pick, gen)) pick = STARS[(r + 1) % n];
+
+    memset(buf, 0, sizeof buf);
+    strncpy((char *)buf, pick, NAME_SIZE - 1);
+    memcpy(buf + NAME_SIZE, "FCRC", 4);
+    uint32_t crc = name_crc(buf, NAME_SIZE);
+    memcpy(buf + NAME_SIZE + 4, &crc, 4);
+    f = fopen(dat, "wb");
+    if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); }
+    WritePrivateProfileStringA("player", "generated_name", pick, ini);
+    logf("player name \"%s\" (random star; was \"%s\")", pick, name);
+}
+
 // Logs access violations (EIP, registers, stack) to fifa98net.log; does not handle them.
 static LONG CALLBACK crash_logger(PEXCEPTION_POINTERS ep)
 {
@@ -562,6 +704,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         for (int i = 0; i < 6; i++) { seed = seed * 1103515245u + 12345u; g_node[i] = (uint8_t)(seed >> 16); }
         g_node[0] = (g_node[0] & 0xFE) | 0x02;   // locally administered, never all-FF
         install();
+        choose_player_name();
     }
     return TRUE;
 }

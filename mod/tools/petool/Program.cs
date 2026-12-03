@@ -22,6 +22,58 @@ if (mode == "lang")
     }
     return;
 }
+if (mode == "bigf")
+{
+    // bigf <file.ALL> [outdir]: list (and extract) an EA BIGF archive, RefPack-compressed or not
+    var d = Ea.Load(args[1]);
+    Console.WriteLine($"{args[1]}: {d.Length:X} bytes {(Ea.IsRefPack(File.ReadAllBytes(args[1])) ? "(RefPack)" : "")}");
+    foreach (var (name, off, size) in Ea.Bigf(d))
+    {
+        Console.WriteLine($"  {off:X8} {size,8:X} {name}");
+        if (args.Length > 2)
+        {
+            var p = Path.Combine(args[2], name.Replace('\\', '_').Replace('/', '_'));
+            Directory.CreateDirectory(args[2]); File.WriteAllBytes(p, d[off..(off + size)]);
+        }
+    }
+    return;
+}
+if (mode == "unref")
+{
+    // unref <in> <out>: decompress RefPack
+    File.WriteAllBytes(args[2], Ea.Load(args[1]));
+    return;
+}
+if (mode == "langpatch")
+{
+    // langpatch <srcdir> <dstdir> <patchfile>: rewrite FC<LANG>.BIN text tables.
+    // patchfile (UTF-8) lines: <index> <LANG> <new text>   (# comments); files are Latin-1, size stays the same.
+    var patches = new Dictionary<string, Dictionary<int, string>>();
+    foreach (var raw in File.ReadAllLines(args[3], Encoding.UTF8))
+    {
+        var line = raw.TrimEnd(); if (line.TrimStart().StartsWith("#") || line.Trim() == "") continue;
+        var f = line.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (!patches.TryGetValue(f[1], out var d)) patches[f[1]] = d = new();
+        d[int.Parse(f[0])] = f[2];
+    }
+    foreach (var (lang, map) in patches)
+    {
+        var src = File.ReadAllBytes(Path.Combine(args[1], $"FC{lang}.BIN"));
+        var strs = new List<byte[]>(); int pos = 0;
+        while (pos < src.Length)
+        {
+            int e = pos; while (e < src.Length && src[e] != 0) e++;
+            if (e == pos && e + 1 < src.Length && src[e + 1] == 0) break;
+            strs.Add(src[pos..e]); pos = e + 1;
+        }
+        foreach (var (idx, text) in map) strs[idx] = Encoding.Latin1.GetBytes(text);
+        var outb = new byte[src.Length]; int o = 0;
+        foreach (var s in strs) { if (o + s.Length + 2 > outb.Length) throw new Exception($"FC{lang}.BIN: texts too long"); s.CopyTo(outb, o); o += s.Length + 1; }
+        File.WriteAllBytes(Path.Combine(args[2], $"FC{lang}.BIN"), outb);
+        Console.WriteLine($"FC{lang}.BIN: {map.Count} texts changed, {strs.Count} strings, {outb.Length - o} bytes free");
+    }
+    return;
+}
 var pe = new Pe(File.ReadAllBytes(args[1]));
 
 switch (mode)
@@ -145,6 +197,54 @@ switch (mode)
             a += (uint)(e - o + 1);
         }
         break;
+    }
+}
+
+static class Ea
+{
+    public static bool IsRefPack(byte[] d) => d.Length > 5 && (d[1] == 0xFB) && (d[0] & 0x3E) == 0x10;
+
+    public static byte[] Load(string path)
+    {
+        var d = File.ReadAllBytes(path);
+        return IsRefPack(d) ? Unpack(d) : d;
+    }
+
+    // EA RefPack (QFS) decompression
+    public static byte[] Unpack(byte[] s)
+    {
+        int flags = (s[0] << 8) | s[1], i = 2;
+        bool big = (flags & 0x8000) != 0; int szlen = big ? 4 : 3;
+        if ((flags & 0x0100) != 0) i += szlen;                 // compressed size present
+        int size = 0; for (int k = 0; k < szlen; k++) size = (size << 8) | s[i++];
+        var o = new byte[size]; int op = 0;
+        while (i < s.Length)
+        {
+            int b0 = s[i], plain, len = 0, off = 0;
+            if (b0 < 0x80) { int b1 = s[i + 1]; i += 2; plain = b0 & 3; len = ((b0 & 0x1C) >> 2) + 3; off = ((b0 & 0x60) << 3) + b1 + 1; }
+            else if (b0 < 0xC0) { int b1 = s[i + 1], b2 = s[i + 2]; i += 3; plain = b1 >> 6; len = (b0 & 0x3F) + 4; off = ((b1 & 0x3F) << 8) + b2 + 1; }
+            else if (b0 < 0xE0) { int b1 = s[i + 1], b2 = s[i + 2], b3 = s[i + 3]; i += 4; plain = b0 & 3; len = ((b0 & 0x0C) << 6) + b3 + 5; off = ((b0 & 0x10) << 12) + (b1 << 8) + b2 + 1; }
+            else if (b0 < 0xFC) { i++; plain = ((b0 & 0x1F) << 2) + 4; }
+            else { i++; plain = b0 & 3; for (int k = 0; k < plain; k++) o[op++] = s[i++]; break; }
+            for (int k = 0; k < plain; k++) o[op++] = s[i++];
+            for (int k = 0; k < len; k++, op++) o[op] = o[op - off];
+        }
+        if (op != size) Console.Error.WriteLine($"warning: unpacked {op:X} of {size:X} bytes");
+        return o;
+    }
+
+    // BIGF / BIG4 archive directory: big-endian count at 8, entries from 16: offset, size, name\0
+    public static IEnumerable<(string name, int off, int size)> Bigf(byte[] d)
+    {
+        int be(int p) => (d[p] << 24) | (d[p + 1] << 16) | (d[p + 2] << 8) | d[p + 3];
+        int n = be(8), p = 16;
+        for (int k = 0; k < n; k++)
+        {
+            int off = be(p), size = be(p + 4); p += 8;
+            int e = p; while (d[e] != 0) e++;
+            var name = Encoding.ASCII.GetString(d, p, e - p); p = e + 1;
+            yield return (name, off, size);
+        }
     }
 }
 

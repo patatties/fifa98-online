@@ -19,3 +19,12 @@ $ErrorActionPreference = 'Continue'   # compiler warnings go to stderr
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
 Write-Host "built fifa98net.dll -> $game"
+
+# Interface texts: originals are kept in _original\COMMON (first run copies the untouched files there)
+$origText = Join-Path $game '_original\COMMON'
+if (-not (Test-Path $origText)) {
+    New-Item -ItemType Directory -Force $origText | Out-Null
+    Copy-Item (Join-Path $game 'COMMON\FC*.BIN') $origText
+}
+& (Join-Path $tool 'bin\out\petool.exe') langpatch $origText (Join-Path $game 'COMMON') (Join-Path $PSScriptRoot 'patches\text.patch')
+if ($LASTEXITCODE -ne 0) { throw 'text patch failed' }

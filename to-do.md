@@ -41,21 +41,27 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [ ] One combined "Online" transport: host is findable on LAN and by Steam friends at the same time; join list shows both
 - [ ] Steam backend: friends-only lobby when hosting, friends' lobbies (and invites) become join-list entries, P2P over `ISteamNetworkingMessages`
 - [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
-- [ ] Player/machine name from Steam persona name (now `USER/network.dat`, "Siljo")
+- [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
+- [ ] With Steam: use the Steam name instead of a random star?
+- [x] SAP agent in the DLL answers "find games" queries for the host at once (host SAP thread is slow)
+- [x] Two CPU cores while a network session is open (on one core the host stalls ~1 s and joins failed); 1 core otherwise for the intro videos. Watch for multi-core trouble in matches
 
 ### Menu (option A: modern flow in the original FIFA 98 style, chosen 2026-12-03)
 Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connect*) → *Network Connect Menu*
 (Games list, Machine Name, Network Protocol, Join / Initiate) → *Master-Initiate Menu* (lobby: message box, machine names, Eject, ✓).
-- [ ] Main menu "Modem/Network" → "Multiplayer"; skip the Modem/Network chooser, go straight to the connect screen
-- [ ] "Initiate Network Game" → "Host Game", "Join Network Game" → "Join Game"; hide the protocol button (one transport)
-- [ ] Remove Modem Connect / serial screens from the flow
-- [ ] Texts: `COMMON/FC*.BIN` = "FCLG" string tables, 1932 strings looked up by index (same count in all 8 languages),
-      fixed file size with zero padding → renaming is safe if order is kept; build a patch step (petool `lang` lists them)
+- [x] Main menu "Modem/Network" → "Multiplayer", straight to the game browser ("mncon"); Back → main menu (exe patch, 2026-12-03)
+- [x] Texts modernised in 7 languages (`mod/patches/text.patch`, applied by build.ps1 to `_originalCOMMON`):
+      Multiplayer, Find or host a game, Host Game / Join Game, Player Name, Network, Lobby, Chat, Kick Player, No games found
+- [x] Modem/serial screens unreachable (old chooser "mnselect" skipped)
+- [ ] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` → `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
+- [ ] Hide the Network protocol button once LAN + Steam are one transport
+- Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
 - [ ] Lobby: Steam invite from the lobby screen
 
 ### Test
 - [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host → Match Select →
       Friendly → Team Select → Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
+- [x] Join reliability: 3/3 joins with SAP agent + 2 cores (`mod/test/lan2.ps1`, ~30 s per run; intros skipped with space)
 - [ ] LAN: full match (needs real keyboard input per window – controller select reads the keyboard directly), then two PCs
 - [ ] Steam: two PCs with different Steam accounts (needs a friend/second account)
 - [ ] Full match over each transport without desync
@@ -63,4 +69,3 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
-- [ ] Player name lives in `USER/network.dat` (currently "Siljo") – set from Steam name?

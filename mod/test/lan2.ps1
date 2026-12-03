@@ -1,27 +1,21 @@
-# Two instances on this PC: A hosts (Initiate Network Game), B opens Network Connect and looks for games.
+# Two instances on this PC, side by side: A (left) hosts, B (right) finds the game and joins.
+# Intros are skipped with space (fifa.ps1 tomenu); FIFA98_MULTI=1 allows the second instance.
+param([double]$wait = 1.5)
 $s = Join-Path $PSScriptRoot 'fifa.ps1'
-function F { param([int]$idx) $env:FIFA_IDX = $idx; powershell -NoProfile -File $s @args }
 $env:FIFA98_MULTI = '1'
+function G([int]$idx) { $env:FIFA_IDX = $idx; powershell -NoProfile -File $s @args }
+function W { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
 
-function To-NetConnect([int]$idx) {
-  $env:FIFA_IDX = $idx
-  powershell -NoProfile -File $s click 320 240; Start-Sleep 6        # skip title
-  powershell -NoProfile -File $s click 140 104; Start-Sleep 1
-  powershell -NoProfile -File $s click 140 104; Start-Sleep 5        # Modem/Network
-  powershell -NoProfile -File $s click 295 241; Start-Sleep 5        # Network Connect
-}
+G 0 stop | Out-Null
+G 0 start; G 0 tomenu
+G 0 click 140 104; W                  # Main menu > Multiplayer (game browser)
+G 0 click 448 326; W                  # Host Game -> lobby
+G 0 shot A_host
 
-$env:FIFA_IDX = 0; powershell -NoProfile -File $s start; Start-Sleep 14
-To-NetConnect 0
-$env:FIFA_IDX = 0; powershell -NoProfile -File $s click 448 326; Start-Sleep 4   # Initiate
-powershell -NoProfile -File $s shot A_host
-
-powershell -NoProfile -File $s start; Start-Sleep 14
-To-NetConnect 1
-Start-Sleep 6
-$env:FIFA_IDX = 1; powershell -NoProfile -File $s shot B_netconnect
-# B joins the first game in the list
-$env:FIFA_IDX = 1; powershell -NoProfile -File $s click 210 116; Start-Sleep 2
-powershell -NoProfile -File $s click 205 326; Start-Sleep 6
-powershell -NoProfile -File $s shot B_join
-$env:FIFA_IDX = 0; powershell -NoProfile -File $s shot A_after_join
+G 1 start; G 1 tomenu
+G 1 click 140 104; W; W; W            # Multiplayer; give discovery a moment
+G 1 shot B_browser
+G 1 click 210 116; W                  # first game in the list
+G 1 click 205 326; W; W               # Join Game
+G 1 shot B_lobby
+G 0 shot A_lobby

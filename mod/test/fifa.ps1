@@ -70,14 +70,49 @@ function Set-Placement {
   [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $wa.Y + 40, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
 }
 function New-LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
+function Get-GamePixel([int]$x, [int]$y) {
+  # pixel at 640x480 game coordinates of the game window (screen capture)
+  $h = (Get-Win).MainWindowHandle
+  $r = New-Object W+RECT; [W]::GetClientRect($h, [ref]$r) | Out-Null
+  $pt = New-Object W+POINT; [W]::ClientToScreen($h, [ref]$pt) | Out-Null
+  $bmp = New-Object System.Drawing.Bitmap 1, 1; $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($pt.X + [int]($x * $r.R / 640), $pt.Y + [int]($y * $r.B / 480), 0, 0, $bmp.Size)
+  $c = $bmp.GetPixel(0, 0); $g.Dispose(); $bmp.Dispose(); $c
+}
+function Test-MainMenu {
+  # red title bar, dark blue "Match Select" button, white ball
+  $a = Get-GamePixel 450 20; $b = Get-GamePixel 60 68; $d = Get-GamePixel 600 380
+  $a.R -gt 90 -and $a.G -lt 30 -and $a.B -lt 30 -and $b.R -lt 30 -and $b.G -lt 30 -and $b.B -gt 60 -and $b.B -lt 130 -and $d.R -gt 200 -and $d.G -gt 200 -and $d.B -gt 200
+}
+function Send-GameKey([int]$vk) {
+  $h = (Get-Win).MainWindowHandle; $sc = [W]::MapVirtualKey($vk, 0)
+  [W]::PostMessage($h, 0x100, [IntPtr]$vk, [IntPtr](1 -bor ($sc -shl 16))) | Out-Null; Start-Sleep -Milliseconds 40
+  [W]::PostMessage($h, 0x101, [IntPtr]$vk, [IntPtr]([int](1 -bor ($sc -shl 16) -bor 0x40000000) -bor [int]0x80000000)) | Out-Null
+}
+function Send-GameClick([int]$x, [int]$y) {
+  $h = (Get-Win).MainWindowHandle
+  $r = New-Object W+RECT; [W]::GetClientRect($h, [ref]$r) | Out-Null
+  $l = New-LParam ([int]($x * $r.R / 640)) ([int]($y * $r.B / 480))
+  [W]::PostMessage($h, 0x200, [IntPtr]0, $l) | Out-Null; [W]::PostMessage($h, 0x201, [IntPtr]1, $l) | Out-Null; [W]::PostMessage($h, 0x202, [IntPtr]0, $l) | Out-Null
+}
 switch ($cmd) {
   'start' {
     if (-not (Test-Path "$conf.fullscreen")) { Copy-Item $conf "$conf.fullscreen" }
     (Get-Content $conf) -replace '^(FullScreenMode\s*=\s*)true', '${1}false' | Set-Content $conf -Encoding ascii
     Start-Process (Join-Path $game 'fifartwc.exe') -WorkingDirectory $game | Out-Null
-    Start-Sleep 3; if (Get-Process fifartwc | Select-Object -Skip 1) { $env:FIFA_IDX = 1 }; Set-GameVolume 0.05; Start-Sleep 1; Set-Placement
+    for ($k = 0; $k -lt 40 -and -not (Get-Process fifartwc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Skip ([int]$env:FIFA_IDX)); $k++) { Start-Sleep -Milliseconds 250 }
+    if (Get-Process fifartwc | Select-Object -Skip 1) { $env:FIFA_IDX = 1 }; Set-Placement; 'started (volume is set by tomenu as soon as there is sound)'
   }
   'place' { Set-Placement; 'placed' }
+  'tomenu' {
+    # skip the EA logo and the trailer straight away (space, plus a click) until the main menu shows
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $volSet = $false
+    while ($sw.Elapsed.TotalSeconds -lt 60) {
+      try { if (-not $volSet) { $volSet = [Vol]::Set([uint32](Get-Win).Id, 0.05) -gt 0 }; if (Test-MainMenu) { if (-not $volSet) { Set-GameVolume 0.05 | Out-Null }; return "main menu after $([int]$sw.Elapsed.TotalSeconds) s" }; Send-GameKey 0x20; Send-GameClick 320 240 } catch { }
+      Start-Sleep -Milliseconds 250
+    }
+    'main menu not reached'
+  }
   'vol' { Set-GameVolume ([float]$rest[0]) }
   'shot' {
     $p = Get-Win; $h = $p.MainWindowHandle
@@ -117,6 +152,9 @@ switch ($cmd) {
     'stopped, fullscreen restored'
   }
 }
+
+
+
 
 
 
