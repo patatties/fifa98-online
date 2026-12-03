@@ -69,8 +69,21 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 - [ ] Steam: two PCs with different Steam accounts (needs a friend/second account)
 - [ ] Full match over each transport without desync
 
+## FIFA98.exe (single exe + patch), 2026-12-03
+- [x] `dist\full\FIFA98.exe` (~273 MB, whole game inside; for own use, never in git / public) and `dist\patch\FIFA98.exe` (~3 MB, our work + diffs; put next to an original fifartwc.exe, the installation stays untouched)
+- [x] Programs go to `%TEMP%\FIFA98-run-<pid>` (removed on exit, stale ones cleaned at start); all data straight from the exe / original folder via `mod/net/vfs.c`; saves + log in `Documents\My Games\FIFA 98`; `-window` plays in a window
+- [x] Tested: both builds start, menus, multiplayer screen, Steam init. Not yet: a full match from the single exe
+- [ ] Icon for FIFA98.exe (patch build must not embed EA's icon: draw our own)
+- [ ] SmartScreen warning for unsigned exe (expected; mention in README)
+
+## Multiplayer input (feedback 2026-12-03)
+- [x] Alt+Tab / Windows key work again (game's WH_KEYBOARD hook not installed); cursor recentring only while the game window is active
+- [ ] **Shared cursor**: after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
+- [ ] Not seen in the LAN test (test clicks were window messages, cursor sync was not checked) – add a check to `mod/test/lan2.ps1`
+
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
+
 
 

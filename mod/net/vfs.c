@@ -111,7 +111,12 @@ static int vf_resolve(const char *in, int write, char *path, int *entry)
     if (vf_exists(in)) return R_PASS;
     int e = vf_find_entry(rel);
     if (e >= 0 && V.ent[e].kind != PAK_ORIG) { *entry = e; return R_ENTRY; }
-    if (V.data[0]) { snprintf(path, MAX_PATH, "%s\\%s", V.data, rel); return R_PATH; }
+    if (V.data[0]) {
+        snprintf(path, MAX_PATH, "%s\\%s", V.data, rel);
+        static int shown;
+        if (shown < 40 && strncmp(rel, "audio", 5) && strncmp(rel, "video", 5) && strncmp(rel, "ingame", 6)) { shown++; logf("vfs: %s from the FIFA 98 folder", rel); }
+        return R_PATH;
+    }
     return R_PASS;
 }
 

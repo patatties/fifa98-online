@@ -171,10 +171,11 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         char conf[MAX_PATH]; snprintf(conf, sizeof conf, "%s\\dgVoodoo.conf", g_run);
         DWORD n; uint8_t *b = read_file(conf, &n);
         if (b) {
-            char *t = realloc(b, n + 1); t[n] = 0;
-            char *k = strstr(t, "FullScreenMode");
+            char *t = realloc(b, n + 2); t[n] = 0;      // room for "true" -> "false"
+            char *k = strstr(t, "\nFullScreenMode");     // the setting itself, at the start of a line
+            if (k) k++;
             char *v = k ? strstr(k, "true") : NULL;
-            if (v && !memchr(k, '\n', v - k)) { memmove(v + 1, v + 4, n - (v + 4 - t) + 1); memcpy(v, "false", 5); n += 1; }
+            if (v && !memchr(k, '\n', v - k)) { memmove(v + 5, v + 4, n - (v + 4 - t) + 1); memcpy(v, "false", 5); n += 1; }
             write_file(conf, t, n);
             free(t);
         }
