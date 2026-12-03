@@ -808,40 +808,91 @@ static void patch_iat(uintptr_t slot, void *fn) { patch_bytes(slot, &fn, 4); }
 #define CALL_DRAW_CURSOR  0x0043E6C1          // call 004436A0 (draw menu cursor)
 #define CALL_DRAW_CURSOR2 0x0043E889          // call 004436F0 (draw menu cursor, other path)
 
-// hidden while the network game (lockstep menus) runs and another PC owns the menu cursor;
-// in the lobby every PC uses its own input (exe patch at 00441180)
+// The lobby ("mnninit") is the exception: a player who joined sees his own cursor there and can
+// leave with the X button. His clicks are not part of the shared input (only the host's are), so we
+// detect the click locally and run the game's own "disconnect" action (00456150) on his PC only.
+#define CUR_SCREEN        (*(volatile uint8_t **)0x005C6308)   // current menu screen, name at +4
+#define MOUSE_X           (*(volatile int *)0x00600394)        // this PC's own mouse
+#define MOUSE_Y           (*(volatile int *)0x00600390)
+#define MOUSE_BUTTONS     (*(volatile int *)0x0060039C)
+#define LOBBY_DISCONNECT  0x00456150                           // eax = screen: close session, back to the browser
+
 int cursor_hidden(void)
 {
     int self = local_machine();
     return NET_GAME && CURSOR_OWNER != self;
 }
 
-// Watcom register arguments (eax, edx) must reach the original untouched.
-__attribute__((naked)) static void draw_cursor_thunk(void)
+static int in_lobby(void)
 {
-    __asm__("pushal\n\t"
-            "call _cursor_hidden\n\t"
-            "testl %eax, %eax\n\t"
-            "popal\n\t"
-            "jnz 1f\n\t"
-            "pushl $0x004436A0\n\t"
-            "ret\n"
-            "1:\n\t"
-            "ret");
+    const uint8_t *s = (const uint8_t *)CUR_SCREEN;
+    return s && !_strnicmp((const char *)s + 4, "mnninit", 8);
 }
 
-__attribute__((naked)) static void draw_cursor2_thunk(void)
+static void lobby_disconnect(void *screen)
 {
-    __asm__("pushal\n\t"
-            "call _cursor_hidden\n\t"
-            "testl %eax, %eax\n\t"
-            "popal\n\t"
-            "jnz 1f\n\t"
-            "pushl $0x004436F0\n\t"
-            "ret\n"
-            "1:\n\t"
-            "ret");
+    __asm__ volatile("pushal\n\t"
+                     "movl %0, %%eax\n\t"
+                     "movl $0x00456150, %%ecx\n\t"
+                     "call *%%ecx\n\t"
+                     "popal" : : "r"(screen) : "memory");
 }
+
+// Called (on the game's main thread) before the menu cursor is drawn at *x, *y.
+// Returns 1 to skip drawing; may move the cursor to this PC's own mouse.
+// The own cursor of a player who joined is the normal Windows pointer (Windows draws it, so the
+// game's menu drawing, which follows the host's cursor, is not disturbed).
+static void system_pointer(int show)
+{
+    static int shown;
+    if (show && !shown) { ShowCursor(TRUE); shown = 1; }
+    else if (!show && shown) { ShowCursor(FALSE); shown = 0; }
+    if (show) SetCursor(LoadCursor(NULL, IDC_ARROW));
+}
+
+int cursor_draw_decide(int *x, int *y)
+{
+    (void)x; (void)y;
+    int hidden = cursor_hidden(), lobby = hidden && in_lobby();
+    system_pointer(lobby);
+    if (!hidden) return 0;                           // this PC owns the menu cursor: draw it
+    if (lobby) {                                     // lobby: the X button leaves the session on this PC
+        static int was_down;
+        int mx = MOUSE_X, my = MOUSE_Y, down = MOUSE_BUTTONS & 1;
+        if (down && !was_down && mx >= 550 && mx <= 588 && my >= 377 && my <= 413) {
+            logf("lobby: leaving the session (X on this PC)");
+            was_down = down;
+            system_pointer(0);
+            lobby_disconnect((void *)CUR_SCREEN);
+            return 1;
+        }
+        was_down = down;
+    }
+    return 1;                                        // the owner's cursor is not shown on this PC
+}
+
+// Watcom register arguments: eax = x, edx = y; they reach the original (possibly changed).
+#define DRAW_THUNK(name, target)                                   \
+    __attribute__((naked)) static void name(void)                  \
+    {                                                              \
+        __asm__("pushal\n\t"                                       \
+                "leal 20(%esp), %ecx\n\t"   /* &saved edx */       \
+                "leal 28(%esp), %ebx\n\t"   /* &saved eax */       \
+                "pushl %ecx\n\t"                                   \
+                "pushl %ebx\n\t"                                   \
+                "call _cursor_draw_decide\n\t"                     \
+                "addl $8, %esp\n\t"                                \
+                "testl %eax, %eax\n\t"                             \
+                "popal\n\t"                                        \
+                "jnz 1f\n\t"                                       \
+                "pushl $" #target "\n\t"                           \
+                "ret\n"                                            \
+                "1:\n\t"                                           \
+                "ret");                                            \
+    }
+DRAW_THUNK(draw_cursor_thunk, 0x004436A0)
+DRAW_THUNK(draw_cursor2_thunk, 0x004436F0)
+
 
 static void patch_call(uintptr_t at, void *to, uintptr_t expect_target)
 {
