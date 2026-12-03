@@ -59,15 +59,17 @@ function Set-GameVolume([float]$v) {
   'no audio session yet'
 }
 function Set-Placement {
-  # instance 0 left, instance 1 directly to its right (not activated)
+  # instance 0 top-left, instance 1 below it (not activated)
   Add-Type -AssemblyName System.Windows.Forms
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $p = Get-Win; $h = $p.MainWindowHandle
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $w = $r.R - $r.L; $i = if ($env:FIFA_IDX) { [int]$env:FIFA_IDX } else { 0 }
-  # the two windows touch each other, the pair is centred on the primary screen
-  $x = $wa.X + [Math]::Max(0, [int](($wa.Width - 2 * $w) / 2)) + $i * $w
-  [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $wa.Y + 40, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
+  # left half of the primary screen: instance 0 in the top half, instance 1 in the bottom half,
+  # both right-aligned against the middle of the screen (VS Code lives on the right half)
+  $x = $wa.X + [int]($wa.Width / 2) - $w
+  $y = $wa.Y + $i * [int]($wa.Height / 2)
+  [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
 }
 function New-LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
 function Get-GamePixel([int]$x, [int]$y) {
