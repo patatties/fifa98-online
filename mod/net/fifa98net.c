@@ -40,6 +40,11 @@
 #define NET_SELF_PTR        (*(volatile uint8_t **)0x005C4998) // [+6C] = index of this PC
 #define CURSOR_OWNER        (*(volatile int *)0x005E0320)   // PC whose input drives the menu cursor
 static int local_machine(void) { return NET_SELF_PTR ? *(volatile int *)(NET_SELF_PTR + 0x6C) : 0; }
+#define CUR_SCREEN        (*(volatile uint8_t **)0x005C6308)   // current menu screen, name at +4
+#define MOUSE_X           (*(volatile int *)0x00600394)        // this PC's own mouse
+#define MOUSE_Y           (*(volatile int *)0x00600390)
+#define MOUSE_BUTTONS     (*(volatile int *)0x0060039C)
+#define LOBBY_DISCONNECT  0x00456150                           // eax = screen: close session, back to the browser
 int cursor_hidden(void);
 
 // Winsock IAT slots of fifartwc.exe (WSOCK32.dll, imported by ordinal)
@@ -532,6 +537,13 @@ static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_so
 
 static void net_poll(void)
 {
+    {   // menu screen changes (log)
+        static char last[16];
+        const uint8_t *scr = (const uint8_t *)CUR_SCREEN;
+        char now[16] = "";
+        if (scr && !IsBadReadPtr(scr + 4, 12)) { memcpy(now, scr + 4, 12); now[12] = 0; }
+        if (strcmp(now, last)) { strcpy(last, now); logf("screen: %s", now); }
+    }
     static int la = -1, lo = -1, ll = -1, lm = -1;    // menu cursor ownership (logged on change)
     if (NET_GAME != la || CURSOR_OWNER != lo || local_machine() != ll || NET_MASTER != lm) {
         la = NET_GAME; lo = CURSOR_OWNER; ll = local_machine(); lm = NET_MASTER;
@@ -811,16 +823,72 @@ static void patch_iat(uintptr_t slot, void *fn) { patch_bytes(slot, &fn, 4); }
 // The lobby ("mnninit") is the exception: a player who joined sees his own cursor there and can
 // leave with the X button. His clicks are not part of the shared input (only the host's are), so we
 // detect the click locally and run the game's own "disconnect" action (00456150) on his PC only.
-#define CUR_SCREEN        (*(volatile uint8_t **)0x005C6308)   // current menu screen, name at +4
-#define MOUSE_X           (*(volatile int *)0x00600394)        // this PC's own mouse
-#define MOUSE_Y           (*(volatile int *)0x00600390)
-#define MOUSE_BUTTONS     (*(volatile int *)0x0060039C)
-#define LOBBY_DISCONNECT  0x00456150                           // eax = screen: close session, back to the browser
 
 int cursor_hidden(void)
 {
     int self = local_machine();
     return NET_GAME && CURSOR_OWNER != self;
+}
+
+static int in_lobby(void);
+static int in_screen(const char *name)
+{
+    const uint8_t *s = (const uint8_t *)CUR_SCREEN;
+    return s && !_strnicmp((const char *)s + 4, name, strlen(name) + 1);
+}
+
+// ---- each player his own side (Team Select: host left, the player who joined right)
+// The menu cursor owner function (00441170) decides whose input the shared menus follow. We replace
+// it: outside Team Select it does exactly what the original did; in Team Select of a network game a
+// press of PC 1 on the right half makes PC 1 the owner while pressed, and a press of the host on the
+// right half goes to an empty record (no effect). Every PC computes this from the same shared input
+// records, so all PCs choose the same owner and the menus stay in sync.
+#define INPUT_REC(i)      (*(volatile uint32_t *)(uintptr_t)(0x005E02C3 + (i) * 10))
+#define REC_X(v)          ((v) & 0x3FF)
+#define REC_Y(v)          (((v) << 13) >> 23)
+#define REC_BUTTONS(v)    (((v) << 11) >> 30)
+#define EMPTY_RECORD      7                    // nobody's input
+#define OWNER_FUNC        0x00441170
+
+static int net_players(void)
+{
+    if (!NET_GAME) return 1;
+    if (*(volatile int *)0x005C4838 == 3) return __builtin_popcount(*(volatile uint16_t *)0x005C487C & 0xFF);
+    return 2;
+}
+
+static int right_side(uint32_t v) { return REC_X(v) >= 320 && REC_Y(v) < 370; }   // above the bottom buttons
+
+int menu_owner(void)
+{
+    static int joiner_turn;                   // PC 1 owns the cursor until the host's input changes
+    static uint32_t host_seen;
+    if (NET_GAME && in_screen("fteamsel")) {
+        // A click counts on release, over the same button, so after a press on his side PC 1 stays
+        // the owner until the host moves or presses. Only changes of the shared records drive this,
+        // so every PC goes through the same states however often the game asks.
+        uint32_t host = INPUT_REC(0), joiner = INPUT_REC(1);
+        if (REC_BUTTONS(joiner) && right_side(joiner)) { joiner_turn = 1; host_seen = host; }
+        if (joiner_turn && host != host_seen) joiner_turn = 0;
+        if (joiner_turn) return REC_BUTTONS(joiner) && !right_side(joiner) ? EMPTY_RECORD : 1;
+        if (REC_BUTTONS(host) && right_side(host)) return EMPTY_RECORD;
+        return CURSOR_OWNER;
+    }
+    joiner_turn = 0;
+    // original 00441170
+    if (net_players() > 1 || in_lobby()) return CURSOR_OWNER;
+    CURSOR_OWNER = NET_MASTER;
+    return CURSOR_OWNER;
+}
+
+__attribute__((naked)) static void menu_owner_thunk(void)   // Watcom: result in eax, keep the rest
+{
+    __asm__("pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "call _menu_owner\n\t"
+            "popl %edx\n\t"
+            "popl %ecx\n\t"
+            "ret");
 }
 
 static int in_lobby(void)
@@ -853,8 +921,9 @@ static void system_pointer(int show)
 int cursor_draw_decide(int *x, int *y)
 {
     (void)x; (void)y;
-    int hidden = cursor_hidden(), lobby = hidden && in_lobby();
-    system_pointer(lobby);
+    int teamsel = NET_GAME && in_screen("fteamsel");  // everybody works on his own side
+    int hidden = cursor_hidden() || teamsel, lobby = cursor_hidden() && in_lobby();
+    system_pointer(lobby || teamsel);
     if (!hidden) return 0;                           // this PC owns the menu cursor: draw it
     if (lobby) {                                     // lobby: the X button leaves the session on this PC
         static int was_down;
@@ -953,6 +1022,13 @@ static void install(void)
     patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
     patch_call(CALL_DRAW_CURSOR, (void *)draw_cursor_thunk, 0x004436A0);
     patch_call(CALL_DRAW_CURSOR2, (void *)draw_cursor2_thunk, 0x004436F0);
+    {   // jmp menu_owner_thunk at the start of the cursor owner function
+        static const uint8_t expect[5] = { 0xE8, 0x8B, 0x5B, 0xFF, 0xFF };
+        if (!memcmp((void *)OWNER_FUNC, expect, 5)) {
+            uint8_t jmp[5] = { 0xE9 }; int32_t rel = (int32_t)((uintptr_t)menu_owner_thunk - (OWNER_FUNC + 5));
+            memcpy(jmp + 1, &rel, 4); patch_bytes(OWNER_FUNC, jmp, 5);
+        } else logf("owner function: unexpected code");
+    }
 
     // Test aid: FIFA98_MULTI=1 allows a second game instance on this PC (LAN tests).
     // The game creates a mutex and quits if it already exists ("cmp eax,0B7h; jne" -> "jmp").
