@@ -11,14 +11,14 @@ $ErrorActionPreference = 'Continue'
 & gh release view $tag --repo patatties/fifa98-online 2>&1 | Out-Null
 $exists = $LASTEXITCODE -eq 0
 $ErrorActionPreference = 'Stop'
-if ($LASTEXITCODE -eq 0) { throw "Release $tag exists already: raise mod\VERSION first" }
+if ($exists) { throw "Release $tag exists already: raise mod\VERSION first" }
 if (git -C $game status --porcelain) { throw 'Commit your changes first (the release is built from what is in git)' }
 
 & (Join-Path $PSScriptRoot 'build.ps1')
 $exe = Join-Path $game 'dist\patch\FIFA98.exe'
 
-$args = @('release', 'create', $tag, $exe, '--repo', 'patatties/fifa98-online', '--title', "FIFA 98 Online $version")
-if ($NotesFile) { $args += @('--notes-file', $NotesFile) } elseif ($Notes) { $args += @('--notes', $Notes) } else { $args += '--generate-notes' }
+$ghArgs = @('release', 'create', $tag, $exe, '--repo', 'patatties/fifa98-online', '--title', "FIFA 98 Online $version")
+if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) } elseif ($Notes) { $ghArgs += @('--notes', $Notes) } else { $ghArgs += '--generate-notes' }
 & gh @args
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 Write-Host "released $tag"
