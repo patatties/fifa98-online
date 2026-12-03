@@ -9,7 +9,8 @@ function W { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
 G 0 stop | Out-Null
 G 0 start; G 0 tomenu
 G 0 click 140 104; W                  # Main menu > Multiplayer (game browser)
-G 0 click 448 326; W                  # Host Game -> lobby
+G 0 click 448 326; W                  # Host Game -> Match Select (choose the type first)
+G 0 click 540 142; Start-Sleep 4      # Friendly -> the mod hosts the game -> lobby
 G 0 shot A_host
 
 G 1 start; G 1 tomenu
@@ -26,5 +27,6 @@ for ($try = 1; $try -le 3; $try++) {
 }
 G 1 shot B_lobby
 G 0 shot A_lobby
+
 
 

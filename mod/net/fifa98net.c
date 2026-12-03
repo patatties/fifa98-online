@@ -910,6 +910,130 @@ static void lobby_disconnect(void *screen)
 // Returns 1 to skip drawing; may move the cursor to this PC's own mouse.
 // The own cursor of a player who joined is the normal Windows pointer (Windows draws it, so the
 // game's menu drawing, which follows the host's cursor, is not disturbed).
+// ---- multiplayer flow: choose the match type first, then host
+// Host Game (game browser "mncon", button '   9') first opens Match Select. The type the host picks
+// there is remembered; he is taken back to the browser where we press Host Game for him (the real
+// one: session + lobby). When he starts from the lobby, every PC reaches Match Select of the network
+// game; there we repeat his earlier click on the host's PC. That click travels as normal shared input,
+// so every PC goes on to the same match type (Team Select etc.).
+enum { FLOW_IDLE, FLOW_CHOOSING, FLOW_CHOSEN, FLOW_HOSTING };
+static int g_flow = FLOW_IDLE;
+static int g_flow_x, g_flow_y;                   // the host's match type click in Match Select
+static struct { char screen[12]; int x, y, net, stage; DWORD at; } g_click;   // a click to make on this PC
+
+static void cur_screen_name(char *out)
+{
+    const uint8_t *s = (const uint8_t *)CUR_SCREEN;
+    out[0] = 0;
+    if (s && !IsBadReadPtr(s + 4, 12)) { memcpy(out, s + 4, 11); out[11] = 0; }
+}
+
+static void plan_click(const char *screen, int x, int y, int net)
+{
+    snprintf(g_click.screen, sizeof g_click.screen, "%s", screen);
+    g_click.x = x; g_click.y = y; g_click.net = net; g_click.stage = 0; g_click.at = 0;
+}
+
+static BOOL CALLBACK find_game_window(HWND w, LPARAM out)
+{
+    DWORD pid; GetWindowThreadProcessId(w, &pid);
+    if (pid == GetCurrentProcessId() && IsWindowVisible(w) && !GetWindow(w, GW_OWNER)) { *(HWND *)out = w; return FALSE; }
+    return TRUE;
+}
+
+static void post_mouse(UINT msg, WPARAM wp, int x, int y)   // x/y in the game's 640x480 menu coordinates
+{
+    HWND w = NULL; EnumWindows(find_game_window, (LPARAM)&w);
+    if (!w) return;
+    RECT r; GetClientRect(w, &r);
+    PostMessageA(w, msg, wp, MAKELPARAM(x * r.right / 640, y * r.bottom / 480));
+}
+
+static void flow_frame(void)                     // every menu frame (main thread)
+{
+    if (!g_click.screen[0]) return;
+    char now[12]; cur_screen_name(now);
+    if (strcmp(now, g_click.screen) || (g_click.net && !NET_GAME)) return;
+    DWORD now_ms = GetTickCount();
+    if (!g_click.at) { g_click.at = now_ms + 600; return; }   // let the screen settle
+    if ((int)(now_ms - g_click.at) < 0) return;
+    // like a person: move there, a few frames later press, then release (the menu needs the hover first)
+    if (g_click.stage == 0) { post_mouse(WM_MOUSEMOVE, 0, g_click.x, g_click.y); g_click.stage = 1; g_click.at = now_ms + 200; return; }
+    if (g_click.stage == 1) { post_mouse(WM_LBUTTONDOWN, MK_LBUTTON, g_click.x, g_click.y); g_click.stage = 2; g_click.at = now_ms + 120; return; }
+    post_mouse(WM_LBUTTONUP, 0, g_click.x, g_click.y);
+    logf("flow: clicked %d,%d in %s", g_click.x, g_click.y, g_click.screen);
+    g_click.screen[0] = 0;
+}
+
+// Host Game pressed in the browser: 1 = we open Match Select instead (handler must stop)
+static const char SCREEN_MATCHSEL[] = "matchsel", SCREEN_MNCON[] = "mncon";
+int host_game_divert(void)
+{
+    if (g_flow == FLOW_CHOSEN) { g_flow = FLOW_HOSTING; logf("flow: hosting"); return 0; }
+    g_flow = FLOW_CHOOSING;
+    logf("flow: choose the match type first");
+    __asm__ volatile("pushal\n\t"
+                     "movl %0, %%eax\n\t"
+                     "movl $0x0043F1A0, %%ecx\n\t"
+                     "call *%%ecx\n\t"
+                     "popal" : : "r"(SCREEN_MATCHSEL) : "memory");
+    return 1;
+}
+
+__attribute__((naked)) static void host_game_thunk(void)   // replaces "call 0044AB60" at 00455CF6
+{
+    __asm__("pushal\n\t"
+            "call _host_game_divert\n\t"
+            "testl %eax, %eax\n\t"
+            "popal\n\t"
+            "jnz 1f\n\t"
+            "pushl $0x0044AB60\n\t"     // the original call; it returns to 00455CFB
+            "ret\n"
+            "1:\n\t"
+            "addl $4, %esp\n\t"          // drop our return address
+            "pushl $0x00455CBA\n\t"      // the browser handler's own epilogue
+            "ret");
+}
+
+// Every screen change (0043F1A0, eax = screen name). Returns the screen to go to.
+const char *goto_decide(const char *target)
+{
+    char now[12]; cur_screen_name(now);
+    if (g_flow == FLOW_CHOOSING && !strcmp(now, "matchsel")) {
+        if (!_stricmp(target, "mainmenu")) { g_flow = FLOW_IDLE; return SCREEN_MNCON; }   // back: to the browser
+        g_flow = FLOW_CHOSEN; g_flow_x = MOUSE_X; g_flow_y = MOUSE_Y;
+        logf("flow: match type chosen (%s), now hosting", target);
+        plan_click("mncon", 448, 326, 0);                 // Host Game, the real one
+        return SCREEN_MNCON;
+    }
+    if (g_flow == FLOW_HOSTING && !_stricmp(target, "matchsel") && NET_GAME) {
+        plan_click("matchsel", g_flow_x, g_flow_y, 1);    // the same match type for everybody
+        g_flow = FLOW_IDLE;
+    }
+    if (g_flow != FLOW_IDLE && (!_stricmp(target, "mainmenu") || (!_stricmp(target, "mncon") && g_flow == FLOW_HOSTING)))
+        g_flow = FLOW_IDLE;                               // left the session / gave up
+    return target;
+}
+
+#define GOTO_SCREEN   0x0043F1A0
+#define HOST_GAME_CALL 0x00455CF6
+__attribute__((naked)) static void goto_thunk(void)        // replaces the first 5 bytes of 0043F1A0
+{
+    __asm__("pushal\n\t"
+            "pushl %eax\n\t"
+            "call _goto_decide\n\t"
+            "addl $4, %esp\n\t"
+            "movl %eax, 28(%esp)\n\t"   // new eax for the original
+            "popal\n\t"
+            "pushl %ebx\n\t"            // the 5 instructions we replaced
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "pushl %edi\n\t"
+            "pushl %ebp\n\t"
+            "pushl $0x0043F1A5\n\t"
+            "ret");
+}
+
 static void system_pointer(int show)
 {
     static int shown;
@@ -921,6 +1045,7 @@ static void system_pointer(int show)
 int cursor_draw_decide(int *x, int *y)
 {
     (void)x; (void)y;
+    flow_frame();
     int teamsel = NET_GAME && in_screen("fteamsel");  // everybody works on his own side
     int hidden = cursor_hidden() || teamsel, lobby = cursor_hidden() && in_lobby();
     system_pointer(lobby || teamsel);
@@ -1022,6 +1147,14 @@ static void install(void)
     patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
     patch_call(CALL_DRAW_CURSOR, (void *)draw_cursor_thunk, 0x004436A0);
     patch_call(CALL_DRAW_CURSOR2, (void *)draw_cursor2_thunk, 0x004436F0);
+    patch_call(HOST_GAME_CALL, (void *)host_game_thunk, 0x0044AB60);
+    {   // jmp goto_thunk at the start of the screen change function
+        static const uint8_t expect[5] = { 0x53, 0x51, 0x52, 0x57, 0x55 };
+        if (!memcmp((void *)GOTO_SCREEN, expect, 5)) {
+            uint8_t jmp[5] = { 0xE9 }; int32_t rel = (int32_t)((uintptr_t)goto_thunk - (GOTO_SCREEN + 5));
+            memcpy(jmp + 1, &rel, 4); patch_bytes(GOTO_SCREEN, jmp, 5);
+        } else logf("goto function: unexpected code");
+    }
     {   // jmp menu_owner_thunk at the start of the cursor owner function
         static const uint8_t expect[5] = { 0xE8, 0x8B, 0x5B, 0xFF, 0xFF };
         if (!memcmp((void *)OWNER_FUNC, expect, 5)) {
