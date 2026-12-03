@@ -1,4 +1,5 @@
-# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch
+# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch,
+# and fifa98net.dll (LAN/Steam transports) from mod\net with the portable llvm-mingw in mod\tools\llvm-mingw.
 $ErrorActionPreference = 'Stop'
 $game = Split-Path -Parent $PSScriptRoot
 $orig = Join-Path $game 'fifartwc_origineel.exe'
@@ -10,3 +11,9 @@ if ($LASTEXITCODE -ne 0) { throw 'petool build failed' }
 
 & (Join-Path $tool 'bin\out\petool.exe') apply $orig (Join-Path $game 'fifartwc.exe') (Join-Path $PSScriptRoot 'patches\fifartwc.patch')
 if ($LASTEXITCODE -ne 0) { throw 'patching failed' }
+
+$cc = Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-clang.exe'
+if (-not (Test-Path $cc)) { throw "Missing $cc (unpack llvm-mingw ucrt-x86_64 release to mod\tools\llvm-mingw)" }
+& $cc -O2 -Wall -shared -s -static -o (Join-Path $game 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32
+if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
+Write-Host "built fifa98net.dll -> $game"
