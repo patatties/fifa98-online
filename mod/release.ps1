@@ -19,6 +19,6 @@ $exe = Join-Path $game 'dist\patch\FIFA98.exe'
 
 $ghArgs = @('release', 'create', $tag, $exe, '--repo', 'patatties/fifa98-online', '--title', "FIFA 98 Online $version")
 if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) } elseif ($Notes) { $ghArgs += @('--notes', $Notes) } else { $ghArgs += '--generate-notes' }
-& gh @args
+& gh @ghArgs
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 Write-Host "released $tag"
