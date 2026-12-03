@@ -59,6 +59,15 @@ if (mode == "mktitle")
     Title.Make(args[1], args[2], args[3], args[4], args[5], args.Length > 6 ? args[6] : null);
     return;
 }
+if (mode == "pack")
+{
+    // pack <launcher.exe> <out.exe> <full|patch> <manifest>   (format: mod/net/pak.h)
+    // manifest lines:  raw  <relpath> <file> [x]                  our file / game file
+    //                  diff <relpath> <original> <modified> [x]   same-size changes (refpack originals are unpacked first)
+    //                  orig <relpath> [x]                         player's original file
+    Pak.Build(args[1], args[2], args[3], args[4]);
+    return;
+}
 if (mode == "unref")
 {
     // unref <in> <out>: decompress RefPack
@@ -434,6 +443,67 @@ static class Title
             Console.WriteLine($"{img.Name}: old text x {textL}..{textR}, baseline {bl}");
         }
         File.WriteAllBytes(outAll, mn);
+    }
+}
+
+static class Pak
+{
+    static readonly uint[] Tab = Enumerable.Range(0, 256).Select(i => { uint c = (uint)i; for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1; return c; }).ToArray();
+    public static uint Crc(byte[] d) { uint c = 0xFFFFFFFFu; foreach (var b in d) c = Tab[(c ^ b) & 0xFF] ^ (c >> 8); return c ^ 0xFFFFFFFFu; }
+
+    public static void Build(string launcher, string outExe, string modeName, string manifest)
+    {
+        int mode = modeName == "full" ? 0 : 1;
+        using var o = new MemoryStream();
+        o.Write(File.ReadAllBytes(launcher));
+        var entries = new List<(string name, byte kind, byte flags, long off, int dsize, int size, uint ocrc, uint rcrc)>();
+        long total = 0;
+        foreach (var raw in File.ReadAllLines(manifest))
+        {
+            var line = raw.Trim(); if (line == "" || line.StartsWith("#")) continue;
+            var f = line.Split('|');                       // fields separated by '|' (paths contain spaces)
+            string kind = f[0], rel = f[1].ToLowerInvariant().Replace('/', '\\');
+            byte flags = (byte)(f.Last() == "x" ? 1 : 0);
+            long off = o.Position;
+            if (kind == "raw")
+            {
+                var d = File.ReadAllBytes(f[2]); o.Write(d);
+                entries.Add((rel, 0, flags, off, d.Length, d.Length, 0, Crc(d))); total += d.Length;
+            }
+            else if (kind == "diff")
+            {
+                var a = File.ReadAllBytes(f[2]); var b = File.ReadAllBytes(f[3]);
+                if (Ea.IsRefPack(a)) { a = Ea.Unpack(a); flags |= 2; }
+                if (Ea.IsRefPack(b)) b = Ea.Unpack(b);
+                if (a.Length != b.Length) throw new Exception($"{rel}: diff needs equal sizes ({a.Length} vs {b.Length})");
+                var runs = new MemoryStream();
+                for (int i = 0; i < a.Length;)
+                {
+                    if (a[i] == b[i]) { i++; continue; }
+                    int s = i, same = 0;
+                    while (i < a.Length && same < 8) { same = a[i] == b[i] ? same + 1 : 0; i++; }   // merge runs closer than 8 bytes
+                    int e = i - same;
+                    runs.Write(BitConverter.GetBytes(s)); runs.Write(BitConverter.GetBytes(e - s)); runs.Write(b, s, e - s);
+                }
+                var d = runs.ToArray(); o.Write(d);
+                entries.Add((rel, 1, flags, off, d.Length, b.Length, Crc(a), Crc(b))); total += d.Length;
+            }
+            else if (kind == "orig") entries.Add((rel, 2, flags, off, 0, 0, 0, 0));
+            else throw new Exception($"manifest: unknown kind '{kind}'");
+        }
+        var nameOffs = new List<long>();
+        foreach (var e in entries) { nameOffs.Add(o.Position); o.Write(Encoding.ASCII.GetBytes(e.name)); }
+        long dir = o.Position;
+        for (int i = 0; i < entries.Count; i++)
+        {
+            var e = entries[i]; var w = new BinaryWriter(o, Encoding.ASCII, true);
+            w.Write((uint)nameOffs[i]); w.Write((ushort)e.name.Length); w.Write(e.kind); w.Write(e.flags);
+            w.Write((ulong)e.off); w.Write((uint)e.dsize); w.Write((uint)e.size); w.Write(e.ocrc); w.Write(e.rcrc);
+        }
+        var bw = new BinaryWriter(o, Encoding.ASCII, true);
+        bw.Write(Encoding.ASCII.GetBytes("F98PAK01")); bw.Write((ulong)dir); bw.Write((uint)entries.Count); bw.Write((uint)mode);
+        File.WriteAllBytes(outExe, o.ToArray());
+        Console.WriteLine($"{outExe}: {modeName}, {entries.Count} entries, {total / 1048576.0:F1} MB data, {o.Length / 1048576.0:F1} MB total");
     }
 }
 

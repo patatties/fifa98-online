@@ -11,3 +11,4 @@
 /mod/**/obj/
 /mod/tools/llvm-mingw/
 /mod/**/build/
+/mod/launcher/build/

@@ -1,4 +1,4 @@
-# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch,
+﻿# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch,
 # and fifa98net.dll (LAN/Steam transports) from mod\net with the portable llvm-mingw in mod\tools\llvm-mingw.
 $ErrorActionPreference = 'Stop'
 $game = Split-Path -Parent $PSScriptRoot
@@ -9,16 +9,27 @@ $tool = Join-Path $PSScriptRoot 'tools\petool'
 dotnet build $tool -c Release -o (Join-Path $tool 'bin\out') --nologo -v q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'petool build failed' }
 
-& (Join-Path $tool 'bin\out\petool.exe') apply $orig (Join-Path $game 'fifartwc.exe') (Join-Path $PSScriptRoot 'patches\fifartwc.patch')
+# Everything is built in mod\build first and then copied into the game folder; a file that is in use
+# (game running) is skipped with a warning, the rest of the build goes on.
+$out = Join-Path $PSScriptRoot 'build'
+New-Item -ItemType Directory -Force $out, (Join-Path $out 'COMMON'), (Join-Path $out 'FEPACK') | Out-Null
+function Install-Built($src, $dst) {
+    if ((Test-Path $dst) -and ((Get-FileHash $src).Hash -eq (Get-FileHash $dst).Hash)) { return }
+    try { Copy-Item $src $dst -Force -ErrorAction Stop } catch { Write-Warning "$dst is in use (game running?), not updated" }
+}
+
+& (Join-Path $tool 'bin\out\petool.exe') apply $orig (Join-Path $out 'fifartwc.exe') (Join-Path $PSScriptRoot 'patches\fifartwc.patch')
 if ($LASTEXITCODE -ne 0) { throw 'patching failed' }
+Install-Built (Join-Path $out 'fifartwc.exe') (Join-Path $game 'fifartwc.exe')
 
 $cc = Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-clang.exe'
 if (-not (Test-Path $cc)) { throw "Missing $cc (unpack llvm-mingw ucrt-x86_64 release to mod\tools\llvm-mingw)" }
 $ErrorActionPreference = 'Continue'   # compiler warnings go to stderr
-& $cc -O2 -Wall -shared -s -static -o (Join-Path $game 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 2>&1 | ForEach-Object { "$_" }
+& $cc -O2 -Wall -shared -s -static -o (Join-Path $out 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 -lshlwapi 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
-Write-Host "built fifa98net.dll -> $game"
+Install-Built (Join-Path $out 'fifa98net.dll') (Join-Path $game 'fifa98net.dll')
+Write-Host 'built fifa98net.dll'
 
 # Interface texts: originals are kept in _original\COMMON (first run copies the untouched files there)
 $origText = Join-Path $game '_original\COMMON'
@@ -26,8 +37,9 @@ if (-not (Test-Path $origText)) {
     New-Item -ItemType Directory -Force $origText | Out-Null
     Copy-Item (Join-Path $game 'COMMON\FC*.BIN') $origText
 }
-& (Join-Path $tool 'bin\out\petool.exe') langpatch $origText (Join-Path $game 'COMMON') (Join-Path $PSScriptRoot 'patches\text.patch')
+& (Join-Path $tool 'bin\out\petool.exe') langpatch $origText (Join-Path $out 'COMMON') (Join-Path $PSScriptRoot 'patches\text.patch')
 if ($LASTEXITCODE -ne 0) { throw 'text patch failed' }
+foreach ($f in Get-ChildItem (Join-Path $out 'COMMON')) { Install-Built $f.FullName (Join-Path $game "COMMON\$($f.Name)") }
 
 # Title graphic of the multiplayer screens: "modem/network" -> "multiplayer", built from the game's own
 # title font (glyphs from the main menu / penalty / modem titles). Original kept in _original\FEPACK.
@@ -36,6 +48,51 @@ if (-not (Test-Path (Join-Path $origFe 'MODNET.ALL'))) {
     New-Item -ItemType Directory -Force $origFe | Out-Null
     Copy-Item (Join-Path $game 'FEPACK\MODNET.ALL') $origFe
 }
-& (Join-Path $tool 'bin\out\petool.exe') mktitle (Join-Path $origFe 'MODNET.ALL') (Join-Path $game 'FEPACK\MAINMENU.ALL') (Join-Path $game 'FEPACK\PENALTY.ALL') (Join-Path $game 'FEPACK\MODNET.ALL') multiplayer | Out-Null
+& (Join-Path $tool 'bin\out\petool.exe') mktitle (Join-Path $origFe 'MODNET.ALL') (Join-Path $game 'FEPACK\MAINMENU.ALL') (Join-Path $game 'FEPACK\PENALTY.ALL') (Join-Path $out 'FEPACK\MODNET.ALL') multiplayer | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'title graphic failed' }
+Install-Built (Join-Path $out 'FEPACK\MODNET.ALL') (Join-Path $game 'FEPACK\MODNET.ALL')
 Write-Host 'built multiplayer title graphic'
+
+# ---- FIFA98.exe: launcher + archive (mod/launcher, mod/net/pak.h, mod/net/vfs.c), output in dist\ (never in git)
+# dist\full\FIFA98.exe   the whole game in one exe (EA files inside: for yourself, not for sharing)
+# dist\patch\FIFA98.exe  only our work + changes to EA files as diffs; put it next to the original fifartwc.exe
+$launcherDir = Join-Path $PSScriptRoot 'launcher'
+$launcherExe = Join-Path $launcherDir 'build\FIFA98-launcher.exe'
+New-Item -ItemType Directory -Force (Split-Path $launcherExe) | Out-Null
+$ErrorActionPreference = 'Continue'
+& $cc -O2 -Wall -mwindows -s -static -o $launcherExe (Join-Path $launcherDir 'launcher.c') -lshell32 2>&1 | ForEach-Object { "$_" }
+$ErrorActionPreference = 'Stop'
+if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
+
+$ours = 'fifa98net.dll', 'steam_api.dll', 'DDraw.dll', 'D3DImm.dll', 'Glide.dll', 'Glide2x.dll', 'Glide3x.dll',
+        'dgVoodoo.conf', 'dsound.dll', 'dsoal-aldrv.dll', 'alsoft.ini'
+$dataDirs = 'AUDIO', 'COMM', 'COMMON', 'FEPACK', 'INGAME', 'Video', 'thrash'
+function Rel($f) { $f.FullName.Substring($game.Length + 1) }
+
+# full build: every game file, the modded ones as they are now in the game folder
+$m = @()
+function Src($f) { $b = Join-Path $out $f; if (Test-Path $b) { $b } else { Join-Path $game $f } }
+foreach ($f in $ours + 'fifartwc.exe', 'EACSND.dll') { $m += "raw|$f|$(Src $f)|x" }
+foreach ($d in $dataDirs) {
+    foreach ($f in Get-ChildItem (Join-Path $game $d) -Recurse -File) {
+        $x = if ($d -eq 'thrash') { '|x' } else { '' }
+        $m += "raw|$(Rel $f)|$(Src (Rel $f))$x"
+    }
+}
+$manFull = Join-Path $launcherDir 'build\full.manifest'; Set-Content $manFull $m -Encoding utf8
+# patch build: our files + diffs against the originals
+$m = @()
+foreach ($f in $ours) { $m += "raw|$f|$(Src $f)|x" }
+$m += "diff|fifartwc.exe|$(Join-Path $game 'fifartwc_origineel.exe')|$(Src 'fifartwc.exe')|x"
+$m += 'orig|EACSND.dll|x'
+foreach ($f in Get-ChildItem (Join-Path $game 'thrash') -File) { $m += "orig|$(Rel $f)|x" }
+foreach ($f in Get-ChildItem (Join-Path $game '_original\COMMON') -File) { $m += "diff|COMMON\$($f.Name)|$($f.FullName)|$(Src "COMMON\$($f.Name)")" }
+$m += "diff|FEPACK\MODNET.ALL|$(Join-Path $game '_original\FEPACK\MODNET.ALL')|$(Src 'FEPACK\MODNET.ALL')"
+$manPatch = Join-Path $launcherDir 'build\patch.manifest'; Set-Content $manPatch $m -Encoding utf8
+
+foreach ($kind in 'full', 'patch') {
+    $outDir = Join-Path $game "dist\$kind"; New-Item -ItemType Directory -Force $outDir | Out-Null
+    & (Join-Path $tool 'bin\out\petool.exe') pack $launcherExe (Join-Path $outDir 'FIFA98.exe') $kind (Join-Path $launcherDir "build\$kind.manifest")
+    if ($LASTEXITCODE -ne 0) { throw "pack $kind failed" }
+}
+

@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <ctype.h>
 
 // ---------------------------------------------------------------- game addresses
 
@@ -788,6 +789,32 @@ static int patch_bytes(uintptr_t addr, const void *bytes, size_t n)
 
 static void patch_iat(uintptr_t slot, void *fn) { patch_bytes(slot, &fn, 4); }
 
+// ---------------------------------------------------------------- desktop friendliness
+// The game installs a keyboard hook (004754xx) that swallows Alt+Tab, Alt/Ctrl+Esc, the Windows keys,
+// the menu key and PrintScreen; we accept the call but install nothing. And when the mouse is a
+// controller the game puts the cursor back in the middle all the time; we only allow that while the
+// game window is the active window, so Alt+Tab frees the mouse.
+#define IAT_SETWINDOWSHOOKEXA   0x0053F40C
+#define IAT_UNHOOKWINDOWSHOOKEX 0x0053F420
+#define IAT_SETCURSORPOS        0x0053F3F8
+#define FAKE_HOOK               ((HHOOK)(uintptr_t)0x7D000001)
+
+static HHOOK WINAPI my_SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE mod, DWORD thread)
+{
+    if (id == WH_KEYBOARD) { logf("keyboard hook of the game (blocks Alt+Tab, Windows key) not installed"); return FAKE_HOOK; }
+    return SetWindowsHookExA(id, proc, mod, thread);
+}
+
+static BOOL WINAPI my_UnhookWindowsHookEx(HHOOK h) { return h == FAKE_HOOK ? TRUE : UnhookWindowsHookEx(h); }
+
+static BOOL WINAPI my_SetCursorPos(int x, int y)
+{
+    HWND fg = GetForegroundWindow(); DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (pid != GetCurrentProcessId()) return TRUE;   // game not active: leave the mouse alone
+    return SetCursorPos(x, y);
+}
+
 static void install(void)
 {
     static const uint8_t expect[5] = { 0xE8, 0x24, 0xC8, 0x07, 0x00 };
@@ -807,6 +834,9 @@ static void install(void)
     patch_iat(IAT_RECVFROM, (void *)my_recvfrom);
     patch_iat(IAT_SELECT, (void *)my_select);
     patch_iat(IAT_CLOSESOCKET, (void *)my_closesocket);
+    patch_iat(IAT_SETWINDOWSHOOKEXA, (void *)my_SetWindowsHookExA);
+    patch_iat(IAT_UNHOOKWINDOWSHOOKEX, (void *)my_UnhookWindowsHookEx);
+    patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
 
     // Test aid: FIFA98_MULTI=1 allows a second game instance on this PC (LAN tests).
     // The game creates a mutex and quits if it already exists ("cmp eax,0B7h; jne" -> "jmp").
@@ -850,8 +880,14 @@ static uint32_t name_crc(const uint8_t *p, int n)
     return c;
 }
 
+// a file of the game folder; when running from FIFA98.exe, USER\... is in My Games\FIFA 98
 static void game_path(char *out, size_t n, const char *rel)
 {
+    char saves[MAX_PATH];
+    if (!_strnicmp(rel, "USER\\", 5) && GetEnvironmentVariableA("FIFA98_SAVES", saves, sizeof saves)) {
+        snprintf(out, n, "%s\\%s", saves, rel + 5);
+        return;
+    }
     char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, sizeof exe);
     char *slash = strrchr(exe, '\\'); if (slash) slash[1] = 0;
     snprintf(out, n, "%s%s", exe, rel);
@@ -905,7 +941,19 @@ static void choose_player_name(void)
     logf("player name \"%s\" (random star; was \"%s\")", pick, name);
 }
 
+#include "vfs.c"
+
 // Logs access violations (EIP, registers, stack) to fifa98net.log; does not handle them.
+static const char *modoff(uintptr_t a)
+{
+    static char buf[4][80]; static int k; char *b = buf[k++ & 3];
+    HMODULE m; char p[MAX_PATH];
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m) && GetModuleFileNameA(m, p, sizeof p))
+        snprintf(b, 80, "%s+%lX", strrchr(p, '\\') ? strrchr(p, '\\') + 1 : p, (unsigned long)(a - (uintptr_t)m));
+    else snprintf(b, 80, "%08lX", (unsigned long)a);
+    return b;
+}
+
 static LONG CALLBACK crash_logger(PEXCEPTION_POINTERS ep)
 {
     static int n;
@@ -918,7 +966,9 @@ static LONG CALLBACK crash_logger(PEXCEPTION_POINTERS ep)
          ep->ExceptionRecord->NumberParameters > 1 ? (unsigned long)ep->ExceptionRecord->ExceptionInformation[1] : 0);
     logf("  EAX=%08lX EBX=%08lX ECX=%08lX EDX=%08lX ESI=%08lX EDI=%08lX EBP=%08lX ESP=%08lX",
          c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    logf("  at %s", modoff(c->Eip));
     uint32_t *sp = (uint32_t *)c->Esp;
+    for (int i = 0; i < 64; i++) if (!IsBadReadPtr(sp + i, 4)) { const char *s = modoff(sp[i]); if (strchr(s, '+') && !strstr(s, "ntdll")) logf("  stack+%02X: %s", i * 4, s); }
     for (int i = 0; i < 32; i += 8)
         if (!IsBadReadPtr(sp + i, 32))
             logf("  [ESP+%02X] %08X %08X %08X %08X %08X %08X %08X %08X", i * 4, sp[i], sp[i+1], sp[i+2], sp[i+3], sp[i+4], sp[i+5], sp[i+6], sp[i+7]);
@@ -932,10 +982,14 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         InitializeCriticalSection(&g_cs);
         // first instance logs to fifa98net.log, a second (test) instance to fifa98net-2.log
         HANDLE mx = CreateMutexA(NULL, FALSE, "fifa98net-log");
-        g_log = fopen(GetLastError() == ERROR_ALREADY_EXISTS ? "fifa98net-2.log" : "fifa98net.log", "w");
+        char logname[MAX_PATH];
+        game_path(logname, sizeof logname, GetLastError() == ERROR_ALREADY_EXISTS ? "USER\\fifa98net-2.log" : "USER\\fifa98net.log");
+        if (!getenv("FIFA98_SAVES")) snprintf(logname, sizeof logname, "%s", strstr(logname, "fifa98net"));   // game folder: next to the exe
+        g_log = fopen(logname, "w");
         (void)mx;
         logf("fifa98net loaded");
         AddVectoredExceptionHandler(1, crash_logger);
+        vfs_init();
         // random node id for this game instance (never the broadcast address)
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
         uint32_t seed = (uint32_t)t.QuadPart ^ GetCurrentProcessId() * 2654435761u ^ GetTickCount();
