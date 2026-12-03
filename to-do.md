@@ -1,4 +1,4 @@
-﻿# FIFA 98 (Road to World Cup 98) â€“ to-do
+# FIFA 98 (Road to World Cup 98) â€“ to-do
 
 Goal: FIFA 98 runs on modern Windows from one portable folder, and multiplayer works
 **in-game** over **LAN** and **Steam** (invite friends, no port forwarding). Modem, serial
@@ -73,6 +73,8 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 - [x] `dist\full\FIFA98.exe` (~273 MB, whole game inside; for own use, never in git / public) and `dist\patch\FIFA98.exe` (~3 MB, our work + diffs; put next to an original fifartwc.exe, the installation stays untouched)
 - [x] Programs go to `%TEMP%\FIFA98-run-<pid>` (removed on exit, stale ones cleaned at start); all data straight from the exe / original folder via `mod/net/vfs.c`; saves + log in `Documents\My Games\FIFA 98`; `-window` plays in a window
 - [x] Tested: both builds start, menus, multiplayer screen, Steam init. Not yet: a full match from the single exe
+- [x] Public repo + first release **v0.1.0** (2026-12-04): https://github.com/patatties/fifa98-online/releases/tag/v0.1.0 (patch FIFA98.exe)
+- [x] Patch FIFA98.exe updates itself from the latest GitHub release at every start (tested 0.0.9 -> 0.1.0); `-noupdate`; `mod/release.ps1` publishes (raise `mod/VERSION` first)
 - [ ] Icon for FIFA98.exe (patch build must not embed EA's icon: draw our own)
 - [ ] SmartScreen warning for unsigned exe (expected; mention in README)
 
