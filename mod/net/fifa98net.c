@@ -850,9 +850,9 @@ static void install(void)
 
 // ---------------------------------------------------------------- player name
 // USER\network.dat holds the network player name (0x46 bytes) + "FCRC" + CRC.
-// Unless the player typed a name himself, every start picks a random star of the 1998 era.
-// The last generated name is remembered in USER\fifa98net.ini; the game may append " 1", " 2" to it
-// when two players have the same name, which still counts as generated.
+// Every start picks a random star of the 1998 era. A name typed in the game browser holds for that
+// session only (the game saves it, the next start replaces it). The last pick is remembered in
+// USER/fifa98net.ini so the next start picks a different one.
 
 #define NAME_SIZE   0x46
 #define CRC_TABLE   ((const uint16_t *)0x0055D0F0)   // the game's CRC16 table (static data)
@@ -921,8 +921,8 @@ static void choose_player_name(void)
         else logf("network.dat: missing or bad checksum");
         fclose(f);
     }
-    int generated = !name[0] || same_or_numbered(name, "Siljo") || same_or_numbered(name, gen);
-    if (!generated) { logf("player name \"%s\" (set by the player)", name); return; }
+    (void)same_or_numbered;
+
 
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
     uint32_t r = (uint32_t)t.QuadPart * 2654435761u ^ GetCurrentProcessId();
@@ -990,6 +990,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         logf("fifa98net loaded");
         AddVectoredExceptionHandler(1, crash_logger);
         vfs_init();
+        { char tv[16]; if (GetEnvironmentVariableA("FIFA98_TRACE", tv, sizeof tv)) g_trace = atoi(tv); }   // packet trace length (debug)
         // random node id for this game instance (never the broadcast address)
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
         uint32_t seed = (uint32_t)t.QuadPart ^ GetCurrentProcessId() * 2654435761u ^ GetTickCount();

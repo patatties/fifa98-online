@@ -59,14 +59,14 @@ function Set-GameVolume([float]$v) {
   'no audio session yet'
 }
 function Set-Placement {
-  # instance 0 on the left half of the primary screen, instance 1 on the right half (not activated)
+  # instance 0 left, instance 1 directly to its right (not activated)
   Add-Type -AssemblyName System.Windows.Forms
   $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
   $p = Get-Win; $h = $p.MainWindowHandle
   $r = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$r) | Out-Null
   $w = $r.R - $r.L; $i = if ($env:FIFA_IDX) { [int]$env:FIFA_IDX } else { 0 }
-  $half = [int]($wa.Width / 2)
-  $x = $wa.X + $i * $half + [Math]::Max(0, [int](($half - $w) / 2))
+  # the two windows touch each other, the pair is centred on the primary screen
+  $x = $wa.X + [Math]::Max(0, [int](($wa.Width - 2 * $w) / 2)) + $i * $w
   [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $wa.Y + 40, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
 }
 function New-LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
@@ -146,6 +146,13 @@ switch ($cmd) {
     }
     'ok'
   }
+  'move' {
+    # move <x> <y>: WM_MOUSEMOVE only (640x480 game coordinates)
+    $h = (Get-Win).MainWindowHandle
+    $r = New-Object W+RECT; [W]::GetClientRect($h, [ref]$r) | Out-Null
+    [W]::PostMessage($h, 0x200, [IntPtr]0, (New-LParam ([int]([int]$rest[0] * $r.R / 640)) ([int]([int]$rest[1] * $r.B / 480)))) | Out-Null
+    'moved'
+  }
   'click' {
     # click <x> <y> in 640x480 game coordinates, sent as window messages (real cursor untouched)
     $h = (Get-Win).MainWindowHandle
@@ -162,6 +169,8 @@ switch ($cmd) {
     'stopped, fullscreen restored'
   }
 }
+
+
 
 
 
