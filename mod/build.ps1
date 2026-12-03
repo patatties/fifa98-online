@@ -60,7 +60,8 @@ $launcherDir = Join-Path $PSScriptRoot 'launcher'
 $launcherExe = Join-Path $launcherDir 'build\FIFA98-launcher.exe'
 New-Item -ItemType Directory -Force (Split-Path $launcherExe) | Out-Null
 $ErrorActionPreference = 'Continue'
-& $cc -O2 -Wall -mwindows -s -static -o $launcherExe (Join-Path $launcherDir 'launcher.c') -lshell32 2>&1 | ForEach-Object { "$_" }
+$version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') -lshell32 -lwinhttp 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
 

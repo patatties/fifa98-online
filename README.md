@@ -1,4 +1,4 @@
-﻿# FIFA 98 Online
+# FIFA 98 Online
 
 **FIFA: Road to World Cup 98, back on the pitch.** Play the classic on Windows 10 and 11, and play it against your
 friends again: over your LAN, or over the internet with your Steam friends, straight from the game's own menus.
@@ -51,6 +51,8 @@ You need the PC version of *FIFA: Road to World Cup 98*, fully installed (the mo
 Your installation stays exactly as it was: FIFA98.exe changes nothing in the game folder and does not touch the
 registry. It brings its own copies of dgVoodoo, DSOAL and the Steam API, applies the mod to the game while it starts,
 and cleans up after itself when you quit. To remove the mod, delete FIFA98.exe.
+
+**FIFA98.exe updates itself.** At every start it checks for a new release here and, if there is one, takes it before the game starts. Everybody plays the same version without thinking about it. (Start it with `-noupdate` to skip the check.)
 
 **Steam** is only needed for playing over the internet: have Steam running and logged in when you start the game.
 Without Steam you play on your LAN. (The mod uses Steam's test app for now, so your friends see you as playing
@@ -106,7 +108,8 @@ See [goal.md](goal.md) for the goals and [to-do.md](to-do.md) for all open work.
 | `mod/patches/text.patch` | Modern menu texts for the `COMMON/FC*.BIN` string tables (by index, 7 languages) |
 | `mod/net/fifa98net.c` | The mod DLL: LAN + Steam transport behind the game's IPX layer, SAP agent, menus (cursor owner, lobby, team sides, host flow), player names |
 | `mod/net/vfs.c`, `mod/net/pak.h` | File layer of FIFA98.exe: game files from the exe or the original folder, saves in My Games |
-| `mod/launcher/launcher.c` | FIFA98.exe launcher (run folder, `-window`) |
+| `mod/launcher/launcher.c` | FIFA98.exe launcher (self-update, run folder, `-window`) |
+| `mod/VERSION`, `mod/release.ps1` | Version of the release, and the script that publishes it |
 | `mod/tools/petool/` | .NET tool: disassembler (Iced), patcher, FCLG text tables, EA BIGF/RefPack/FSH, title graphic, archive packer |
 | `mod/test/` | Test helpers: windowed instances, window-message input, two-instance LAN scenario |
 | `goal.md`, `to-do.md` | Goals and the work list (research notes with addresses included) |
@@ -127,6 +130,16 @@ This builds the patched exe, `fifa98net.dll`, the menu texts and title, and both
 - `dist\full\FIFA98.exe`: the whole game in one exe, built from your own installation, for your own use
 
 `dist\` and `mod\build\` are not in git.
+
+### Releasing
+
+Raise the version in `mod\VERSION`, commit, then:
+
+```powershell
+.\mod\release.ps1 -Notes "What changed"
+```
+
+This builds everything and publishes `dist\patch\FIFA98.exe` as GitHub release `v<version>`. Every player's FIFA98.exe picks it up at its next start (the update log is `Documents\My Games\FIFA 98\update.log`).
 
 ### How the multiplayer works
 

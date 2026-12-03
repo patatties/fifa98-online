@@ -1,0 +1,21 @@
+# Publishes a release: builds everything and uploads dist\patch\FIFA98.exe as GitHub release v<mod\VERSION>.
+# Players' FIFA98.exe updates itself to the latest release at its next start.
+#   .\mod\release.ps1 -Notes "What changed"      (bump mod\VERSION first; an existing tag is refused)
+param([string]$Notes = '', [string]$NotesFile = '')
+$ErrorActionPreference = 'Stop'
+$game = Split-Path -Parent $PSScriptRoot
+$version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
+$tag = "v$version"
+
+& gh release view $tag --repo patatties/fifa98-online *> $null
+if ($LASTEXITCODE -eq 0) { throw "Release $tag exists already: raise mod\VERSION first" }
+if (git -C $game status --porcelain) { throw 'Commit your changes first (the release is built from what is in git)' }
+
+& (Join-Path $PSScriptRoot 'build.ps1')
+$exe = Join-Path $game 'dist\patch\FIFA98.exe'
+
+$args = @('release', 'create', $tag, $exe, '--repo', 'patatties/fifa98-online', '--title', "FIFA 98 Online $version")
+if ($NotesFile) { $args += @('--notes-file', $NotesFile) } elseif ($Notes) { $args += @('--notes', $Notes) } else { $args += '--generate-notes' }
+& gh @args
+if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+Write-Host "released $tag"

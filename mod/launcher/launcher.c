@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include "../net/pak.h"
@@ -130,6 +131,132 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
     return b;
 }
 
+// ---------------------------------------------------------------- self-update (patch build)
+// Every start asks GitHub for the latest release. A newer FIFA98.exe is downloaded next to this one,
+// checked (it must carry a game archive), swapped in (a running exe may be renamed) and started with
+// the same command line. Offline or no write access: the game just starts. "-noupdate" skips it.
+
+#define STR2(x) #x
+#define STR(x) STR2(x)
+#ifdef FIFA98_VERSION_RAW
+#define FIFA98_VERSION STR(FIFA98_VERSION_RAW)   // from mod/VERSION (build.ps1)
+#else
+#define FIFA98_VERSION "0.0.0"
+#endif
+#define UPDATE_API L"/repos/patatties/fifa98-online/releases/latest"
+
+static FILE *g_ulog;
+static void ulog(const char *fmt, ...)
+{
+    if (!g_ulog) return;
+    SYSTEMTIME t; GetLocalTime(&t);
+    fprintf(g_ulog, "%04d-%02d-%02d %02d:%02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    va_list ap; va_start(ap, fmt); vfprintf(g_ulog, fmt, ap); va_end(ap);
+    fputc('\n', g_ulog); fflush(g_ulog);
+}
+
+// GET an https URL; returns malloc'ed body (0-terminated) or NULL
+static uint8_t *https_get(const wchar_t *url, DWORD *size, DWORD timeout_ms)
+{
+    URL_COMPONENTSW uc = { sizeof uc };
+    wchar_t host[256], path[2048];
+    uc.lpszHostName = host; uc.dwHostNameLength = 256; uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
+    if (!WinHttpCrackUrl(url, 0, 0, &uc)) return NULL;
+    uint8_t *body = NULL; DWORD len = 0, cap = 0;
+    HINTERNET s = WinHttpOpen(L"FIFA98-Online-Updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
+    if (!s) return NULL;
+    WinHttpSetTimeouts(s, timeout_ms, timeout_ms, timeout_ms, timeout_ms * 4);
+    HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
+    HINTERNET r = NULL;
+    if (c) r = WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    DWORD status = 0, sl = sizeof status;
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL) &&
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &sl, NULL) && status == 200) {
+        for (;;) {
+            DWORD avail = 0, got = 0;
+            if (!WinHttpQueryDataAvailable(r, &avail) || !avail) break;
+            if (len + avail + 1 > cap) { cap = (len + avail + 1) * 2; body = realloc(body, cap); }
+            if (!WinHttpReadData(r, body + len, avail, &got) || !got) break;
+            len += got;
+        }
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    if (body) { body[len] = 0; *size = len; }
+    return body;
+}
+
+static int version_cmp(const char *a, const char *b)   // "1.2.3" (a leading 'v' is ignored)
+{
+    if (*a == 'v') a++;
+    if (*b == 'v') b++;
+    for (int i = 0; i < 3; i++) {
+        long x = strtol(a, (char **)&a, 10), y = strtol(b, (char **)&b, 10);
+        if (x != y) return x < y ? -1 : 1;
+        if (*a == '.') a++;
+        if (*b == '.') b++;
+    }
+    return 0;
+}
+
+// value of "key":"..." in a JSON text (first match after `from`)
+static int json_str(const char *from, const char *key, char *out, size_t n)
+{
+    char pat[64]; snprintf(pat, sizeof pat, "\"%s\":", key);
+    const char *p = strstr(from, pat);
+    if (!p) return 0;
+    p += strlen(pat); while (*p == ' ') p++;
+    if (*p++ != '"') return 0;
+    size_t k = 0; while (*p && *p != '"' && k + 1 < n) out[k++] = *p++;
+    out[k] = 0;
+    return 1;
+}
+
+static void self_update(LPSTR cmd)
+{
+    char old[MAX_PATH]; snprintf(old, sizeof old, "%s.old", g_self);
+    for (int k = 0; k < 10 && GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(old); k++) Sleep(200);
+    if (cmd && strstr(cmd, "-noupdate")) return;
+
+    DWORD n = 0;
+    char *json = (char *)https_get(L"https://api.github.com" UPDATE_API, &n, 2500);
+    if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return; }
+    char tag[32] = "", url[1024] = "";
+    const char *asset = strstr(json, "\"browser_download_url\"");
+    for (; asset; asset = strstr(asset + 1, "\"browser_download_url\""))
+        if (json_str(asset, "browser_download_url", url, sizeof url) && strstr(url, "/FIFA98.exe")) break;
+    json_str(json, "tag_name", tag, sizeof tag);
+    free(json);
+    if (!tag[0] || !asset || version_cmp(tag, FIFA98_VERSION) <= 0) { ulog("up to date (%s, latest %s)", FIFA98_VERSION, tag[0] ? tag : "?"); return; }
+
+    ulog("updating %s -> %s", FIFA98_VERSION, tag);
+    wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
+    uint8_t *exe = https_get(wurl, &n, 15000);
+    pak_footer ft;
+    if (!exe || n < 4096 || n > 64u << 20 || (memcpy(&ft, exe + n - sizeof ft, sizeof ft), memcmp(ft.magic, PAK_MAGIC, 8)) || ft.mode != PAK_PATCH) {
+        ulog("download failed or not a FIFA98.exe (%lu bytes)", (unsigned long)n); free(exe); return;
+    }
+    char neu[MAX_PATH]; snprintf(neu, sizeof neu, "%s.new", g_self);
+    HANDLE f = CreateFileA(neu, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) { ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError()); free(exe); return; }
+    DWORD w; WriteFile(f, exe, n, &w, NULL); CloseHandle(f); free(exe);
+    if (w != n || !MoveFileExA(g_self, old, MOVEFILE_REPLACE_EXISTING) || !MoveFileExA(neu, g_self, MOVEFILE_REPLACE_EXISTING)) {
+        ulog("could not swap in the new version (error %lu)", GetLastError());
+        if (GetFileAttributesA(g_self) == INVALID_FILE_ATTRIBUTES) MoveFileA(old, g_self);
+        DeleteFileA(neu);
+        return;
+    }
+    char line[MAX_PATH * 2]; snprintf(line, sizeof line, "\"%s\" %s", g_self, cmd ? cmd : "");
+    STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi;
+    if (CreateProcessA(g_self, line, NULL, NULL, FALSE, 0, NULL, g_dir, &si, &pi)) {
+        ulog("started %s", tag);
+        CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+        ExitProcess(0);
+    }
+    ulog("could not start the new version (error %lu)", GetLastError());
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     (void)inst; (void)prev; (void)show;
@@ -142,6 +269,15 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) != S_OK) die("Cannot find the Documents folder.");
     snprintf(g_saves, sizeof g_saves, "%s\\My Games\\FIFA 98", docs);
     char probe[MAX_PATH]; snprintf(probe, sizeof probe, "%s\\x", g_saves); mkdirs(probe);
+
+    if (g_ft.mode == PAK_PATCH) {          // only the release (patch build) updates itself
+        char lp[MAX_PATH]; snprintf(lp, sizeof lp, "%s\\update.log", g_saves);
+        g_ulog = fopen(lp, "a");
+        CloseHandle(g_pak); g_pak = INVALID_HANDLE_VALUE;   // the exe may be renamed now
+        self_update(cmd);
+        if (g_ulog) { fclose(g_ulog); g_ulog = NULL; }
+        g_pak = CreateFileA(g_self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    }
 
     char temp[MAX_PATH]; GetTempPathA(sizeof temp, temp);
     clean_old_runs(temp);
@@ -164,6 +300,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         while (*s == ' ') s++;
         const char *e = s; while (*e && *e != ' ') e++;
         if (e - s == 7 && !_strnicmp(s, "-window", 7)) windowed = 1;
+        else if (e - s == 9 && !_strnicmp(s, "-noupdate", 9)) { }   /* launcher option, not for the game */
         else if (e > s && strlen(args) + (e - s) + 2 < sizeof args) { strncat(args, s, e - s); strcat(args, " "); }
         s = e;
     }
