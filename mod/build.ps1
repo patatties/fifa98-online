@@ -14,6 +14,8 @@ if ($LASTEXITCODE -ne 0) { throw 'patching failed' }
 
 $cc = Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-clang.exe'
 if (-not (Test-Path $cc)) { throw "Missing $cc (unpack llvm-mingw ucrt-x86_64 release to mod\tools\llvm-mingw)" }
-& $cc -O2 -Wall -shared -s -static -o (Join-Path $game 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32
+$ErrorActionPreference = 'Continue'   # compiler warnings go to stderr
+& $cc -O2 -Wall -shared -s -static -o (Join-Path $game 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 2>&1 | ForEach-Object { "$_" }
+$ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
 Write-Host "built fifa98net.dll -> $game"

@@ -23,13 +23,15 @@
 // ---------------------------------------------------------------- game addresses
 
 #define REG_DESC        ((void **)0x006134B0)   // transport descriptors[8]
-#define REG_STATE       ((void **)0x00613490)   // per-transport state blocks[8]
+#define REG_SERVICE     ((void **)0x00613490)   // per-transport service layer table[8]
+#define NET_SERVICE     ((void *)0x005701EC)    // the game's packet service table (shared, as for IPX)
 #define REG_COUNT       (*(int *)0x0055D34C)
 #define IPX_DESC        ((uint8_t *)0x0055D354) // IPX transport descriptor (name, GUID, functions)
 #define IPX_DESC_SIZE   0x5C
 #define IPX_REGISTERED  (*(int *)0x0055D3B0)
 #define IPX_OPEN        0x004B3A78              // descriptor +1C
 #define REGISTER_CALL   0x00437957              // "call 004B4180" (register IPX) in network menu init
+#define SINGLE_INSTANCE_JNE 0x0047860A          // "jne" after CreateMutexA/GetLastError()==ERROR_ALREADY_EXISTS
 
 // Winsock IAT slots of fifartwc.exe (WSOCK32.dll, imported by ordinal)
 #define IAT_SELECT      0x0053F5DC
@@ -132,13 +134,23 @@ static vsock_t *vs_get(SOCKET s)
     uint32_t i = (uint32_t)s - SOCK_BASE;
     return i < MAX_SOCKS && g_socks[i].used ? &g_socks[i] : NULL;
 }
-
-static int is_vsock(SOCKET s) { return (uint32_t)s - SOCK_BASE < MAX_SOCKS; }
+// Packet trace in the log (first packets only), for debugging the protocol.
+static int g_trace = 400;
+static void trace(const char *dir, const uint8_t *sn, uint16_t ss, const uint8_t *dn, uint16_t ds, const uint8_t *d, int len)
+{
+    if (g_trace <= 0) return;
+    g_trace--;
+    char hex[3 * 64 + 1]; int n = len < 64 ? len : 64;
+    for (int i = 0; i < n; i++) sprintf(hex + 3 * i, "%02X ", d[i]);
+    hex[3 * n] = 0;
+    logf("%s %s:%04X -> %s:%04X len %d: %s", dir, nodestr(sn), ntohs(ss), nodestr(dn), ntohs(ds), len, hex);
+}
 
 static void deliver(const uint8_t *src_node, uint16_t src_sock, const uint8_t *dst_node, uint16_t dst_sock,
                     const uint8_t *data, int len)
 {
     if (memcmp(dst_node, g_node, 6) && memcmp(dst_node, BCAST, 6)) return;
+    trace("RECV", src_node, src_sock, dst_node, dst_sock, data, len);
     for (int i = 0; i < MAX_SOCKS; i++) {
         vsock_t *v = &g_socks[i];
         if (!v->used || v->port != dst_sock) continue;
@@ -153,11 +165,12 @@ static void deliver(const uint8_t *src_node, uint16_t src_sock, const uint8_t *d
     }
 }
 
-static void peer_learn(const uint8_t *node, const struct sockaddr_in *a)
+static void peer_learn(const uint8_t *node, const struct sockaddr_in *a, int unicast)
 {
     for (int i = 0; i < g_npeers; i++)
         if (!memcmp(g_peers[i].node, node, 6)) {
-            if (memcmp(&g_peers[i].addr, a, sizeof *a)) logf("peer %s moved", nodestr(node));
+            if (!unicast) return;   // broadcasts arrive twice (LAN IP + loopback); trust unicast only
+            if (memcmp(&g_peers[i].addr, a, sizeof *a)) logf("peer %s now at %s:%d", nodestr(node), inet_ntoa(a->sin_addr), ntohs(a->sin_port));
             g_peers[i].addr = *a; return;
         }
     if (g_npeers == MAX_PEERS) return;
@@ -228,7 +241,7 @@ static void lan_poll(void)
             wirehdr_t *h = (wirehdr_t *)buf;
             if (h->magic != WIRE_MAGIC || h->ver != WIRE_VER) continue;
             if (!memcmp(h->src_node, g_node, 6)) continue;      // our own broadcast
-            peer_learn(h->src_node, &from);
+            peer_learn(h->src_node, &from, k == 0);
             deliver(h->src_node, h->src_sock, h->dst_node, h->dst_sock, buf + sizeof *h, n - sizeof *h);
         }
 }
@@ -259,7 +272,7 @@ static SOCKET WSAAPI my_socket(int af, int type, int proto)
             if (!g_socks[i].used) { memset(&g_socks[i], 0, sizeof g_socks[i]); g_socks[i].used = 1; r = SOCK_BASE + i; break; }
         if (r == INVALID_SOCKET) WSASetLastError(WSAEMFILE);
     }
-    logf("socket(%d,%d,%d) = %08X", af, type, proto, (unsigned)r);
+    logf("socket(%d,%d,%d) = %08X  [from %p]", af, type, proto, (unsigned)r, __builtin_return_address(0));
     LeaveCriticalSection(&g_cs);
     return r;
 }
@@ -340,6 +353,7 @@ static int WSAAPI my_sendto(SOCKET s, const char *buf, int len, int flags, const
         if (!v->port) { uint16_t p = htons(g_next_dyn++); v->port = p; }   // implicit bind
         wirehdr_t h = { WIRE_MAGIC, WIRE_VER, 0, { 0 }, v->port, { 0 }, a->sock };
         memcpy(h.src_node, g_node, 6); memcpy(h.dst_node, a->node, 6);
+        trace("SEND", g_node, v->port, a->node, a->sock, (const uint8_t *)buf, len);
         if (!memcmp(a->node, g_node, 6)) deliver(g_node, v->port, g_node, a->sock, (const uint8_t *)buf, len);
         else if (g_mode == MODE_LAN) lan_send(&h, (const uint8_t *)buf, len);
     }
@@ -413,7 +427,7 @@ static int WSAAPI my_closesocket(SOCKET s)
     if (!v) r = fail(WSAENOTSOCK);
     else {
         while (v->head) { pkt_t *p = v->head; v->head = p->next; free(p); }
-        logf("closesocket(%08X, socket %04X)", (unsigned)s, ntohs(v->port));
+        logf("closesocket(%08X, socket %04X)  [from %p]", (unsigned)s, ntohs(v->port), __builtin_return_address(0));
         memset(v, 0, sizeof *v);
     }
     LeaveCriticalSection(&g_cs);
@@ -422,10 +436,8 @@ static int WSAAPI my_closesocket(SOCKET s)
 
 // ---------------------------------------------------------------- transports in the game menu
 
-static uint8_t g_desc_lan[IPX_DESC_SIZE], g_desc_steam[IPX_DESC_SIZE];
-static uint32_t g_state_lan[32], g_state_steam[32];
+static uint8_t g_desc_lan[IPX_DESC_SIZE];
 static const uint8_t GUID_LAN[16]   = { 0x46,0x39,0x38,0x4C,0x41,0x4E,0x00,0x01, 0x8A,0x1B,0x5E,0x00,0x46,0x49,0x46,0x41 };
-static const uint8_t GUID_STEAM[16] = { 0x46,0x39,0x38,0x53,0x54,0x4D,0x00,0x01, 0x8A,0x1B,0x5E,0x00,0x46,0x49,0x46,0x41 };
 
 // Game code calls these with Watcom register arguments; they only set the mode and jump on.
 __attribute__((naked)) static void open_lan(void)
@@ -435,14 +447,7 @@ __attribute__((naked)) static void open_lan(void)
             "ret");
 }
 
-__attribute__((naked)) static void open_steam(void)
-{
-    __asm__("movl $2, _g_mode\n\t"
-            "pushl $0x004B3A78\n\t"
-            "ret");
-}
-
-static void add_transport(uint8_t *desc, uint32_t *state, const char *name, const uint8_t *guid, void (*open)(void))
+static void add_transport(uint8_t *desc, const char *name, const uint8_t *guid, void (*open)(void))
 {
     memcpy(desc, IPX_DESC, IPX_DESC_SIZE);
     *(const char **)desc = name;
@@ -451,7 +456,7 @@ static void add_transport(uint8_t *desc, uint32_t *state, const char *name, cons
     int n = REG_COUNT;
     if (n >= 8) return;
     REG_DESC[n] = desc;
-    REG_STATE[n] = state;
+    REG_SERVICE[n] = NET_SERVICE;
     REG_COUNT = n + 1;
     logf("transport %d: %s", n, name);
 }
@@ -461,7 +466,7 @@ void register_transports(void)
 {
     EnterCriticalSection(&g_cs);
     if (!IPX_REGISTERED) {
-        add_transport(g_desc_lan, g_state_lan, "LAN", GUID_LAN, open_lan);
+        add_transport(g_desc_lan, "LAN", GUID_LAN, open_lan);
         IPX_REGISTERED = 1;
     }
     LeaveCriticalSection(&g_cs);
@@ -509,7 +514,35 @@ static void install(void)
     patch_iat(IAT_RECVFROM, (void *)my_recvfrom);
     patch_iat(IAT_SELECT, (void *)my_select);
     patch_iat(IAT_CLOSESOCKET, (void *)my_closesocket);
+
+    // Test aid: FIFA98_MULTI=1 allows a second game instance on this PC (LAN tests).
+    // The game creates a mutex and quits if it already exists ("cmp eax,0B7h; jne" -> "jmp").
+    char multi[4];
+    if (GetEnvironmentVariableA("FIFA98_MULTI", multi, sizeof multi) && multi[0] == '1') {
+        static const uint8_t jne[2] = { 0x75, 0x36 }, jmp[2] = { 0xEB, 0x36 };
+        if (!memcmp((void *)SINGLE_INSTANCE_JNE, jne, 2)) { patch_bytes(SINGLE_INSTANCE_JNE, jmp, 2); logf("multiple instances allowed"); }
+    }
     logf("installed");
+}
+
+// Logs access violations (EIP, registers, stack) to fifa98net.log; does not handle them.
+static LONG CALLBACK crash_logger(PEXCEPTION_POINTERS ep)
+{
+    static int n;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_INT_DIVIDE_BY_ZERO) return EXCEPTION_CONTINUE_SEARCH;
+    if (n++ >= 3) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = ep->ContextRecord;
+    logf("EXCEPTION %08lX at EIP=%08lX (access %lu addr %08lX)", code, c->Eip,
+         ep->ExceptionRecord->NumberParameters > 0 ? (unsigned long)ep->ExceptionRecord->ExceptionInformation[0] : 0,
+         ep->ExceptionRecord->NumberParameters > 1 ? (unsigned long)ep->ExceptionRecord->ExceptionInformation[1] : 0);
+    logf("  EAX=%08lX EBX=%08lX ECX=%08lX EDX=%08lX ESI=%08lX EDI=%08lX EBP=%08lX ESP=%08lX",
+         c->Eax, c->Ebx, c->Ecx, c->Edx, c->Esi, c->Edi, c->Ebp, c->Esp);
+    uint32_t *sp = (uint32_t *)c->Esp;
+    for (int i = 0; i < 32; i += 8)
+        if (!IsBadReadPtr(sp + i, 32))
+            logf("  [ESP+%02X] %08X %08X %08X %08X %08X %08X %08X %08X", i * 4, sp[i], sp[i+1], sp[i+2], sp[i+3], sp[i+4], sp[i+5], sp[i+6], sp[i+7]);
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
@@ -517,8 +550,12 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     (void)inst; (void)reserved;
     if (reason == DLL_PROCESS_ATTACH) {
         InitializeCriticalSection(&g_cs);
-        g_log = fopen("fifa98net.log", "w");
+        // first instance logs to fifa98net.log, a second (test) instance to fifa98net-2.log
+        HANDLE mx = CreateMutexA(NULL, FALSE, "fifa98net-log");
+        g_log = fopen(GetLastError() == ERROR_ALREADY_EXISTS ? "fifa98net-2.log" : "fifa98net.log", "w");
+        (void)mx;
         logf("fifa98net loaded");
+        AddVectoredExceptionHandler(1, crash_logger);
         // random node id for this game instance (never the broadcast address)
         LARGE_INTEGER t; QueryPerformanceCounter(&t);
         uint32_t seed = (uint32_t)t.QuadPart ^ GetCurrentProcessId() * 2654435761u ^ GetTickCount();

@@ -35,14 +35,28 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] Steam: local 32-bit `steam_api.dll` (2026) exports the flat API incl. `ISteamNetworkingMessages`, Matchmaking v009, ManualDispatch
 
 ### Build
-- [ ] Our own `fifa98net.dll`, loaded by the exe (extend the entry stub), replacing the IPX transport functions
-- [ ] LAN transport: UDP broadcast discovery + direct UDP
-- [ ] Steam transport: lobby (friends-only), invite via Steam overlay / friends list, join via invite, P2P over `ISteamNetworkingMessages` (Steam relay)
-- [ ] Menu: replace IPX/Modem/Serial with "LAN" and "Steam"; remove modem/serial code paths
-- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) once our transport works
+- [x] `fifa98net.dll` (mod/net), loaded by the entry stub; registers "LAN" in the game's transport registry
+      (service table must be the game's `005701EC`) and replaces the Winsock imports with a virtual IPX network
+- [x] LAN transport: UDP broadcast discovery (port 21398, SO_REUSEADDR) + direct UDP; node = random 6 bytes per instance
+- [ ] One combined "Online" transport: host is findable on LAN and by Steam friends at the same time; join list shows both
+- [ ] Steam backend: friends-only lobby when hosting, friends' lobbies (and invites) become join-list entries, P2P over `ISteamNetworkingMessages`
+- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
+- [ ] Player/machine name from Steam persona name (now `USER/network.dat`, "Siljo")
+
+### Menu (option A: modern flow in the original FIFA 98 style, chosen 2026-12-03)
+Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connect*) → *Network Connect Menu*
+(Games list, Machine Name, Network Protocol, Join / Initiate) → *Master-Initiate Menu* (lobby: message box, machine names, Eject, ✓).
+- [ ] Main menu "Modem/Network" → "Multiplayer"; skip the Modem/Network chooser, go straight to the connect screen
+- [ ] "Initiate Network Game" → "Host Game", "Join Network Game" → "Join Game"; hide the protocol button (one transport)
+- [ ] Remove Modem Connect / serial screens from the flow
+- [ ] Texts: `COMMON/FC*.BIN` = "FCLG" string tables, 1932 strings looked up by index (same count in all 8 languages),
+      fixed file size with zero padding → renaming is safe if order is kept; build a patch step (petool `lang` lists them)
+- [ ] Lobby: Steam invite from the lobby screen
 
 ### Test
-- [ ] LAN: two instances on one PC (windowed), then two PCs
+- [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host → Match Select →
+      Friendly → Team Select → Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
+- [ ] LAN: full match (needs real keyboard input per window – controller select reads the keyboard directly), then two PCs
 - [ ] Steam: two PCs with different Steam accounts (needs a friend/second account)
 - [ ] Full match over each transport without desync
 

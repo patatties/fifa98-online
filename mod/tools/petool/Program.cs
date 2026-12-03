@@ -7,6 +7,21 @@ using Iced.Intel;
 //   strref <exe> <string> [before] [after]
 //   dis <exe> <hexVA> <count>
 var mode = args[0];
+if (mode == "lang")
+{
+    // lang <FCxxx.BIN> [filter]: list the strings of a text table with their index and file offset
+    var d = File.ReadAllBytes(args[1]);
+    int pos = 0, idx = 0;
+    while (pos < d.Length)
+    {
+        int e = pos; while (e < d.Length && d[e] != 0) e++;
+        if (e == pos && e + 1 < d.Length && d[e + 1] == 0) { Console.WriteLine($"end of strings at {pos:X} ({idx} strings), file size {d.Length:X}"); break; }
+        var s = Encoding.Latin1.GetString(d, pos, e - pos);
+        if (args.Length < 3 || s.Contains(args[2], StringComparison.OrdinalIgnoreCase)) Console.WriteLine($"{idx,5} {pos:X5} {s}");
+        pos = e + 1; idx++;
+    }
+    return;
+}
 var pe = new Pe(File.ReadAllBytes(args[1]));
 
 switch (mode)
