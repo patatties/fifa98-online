@@ -1,4 +1,4 @@
-// fifa98net.dll - LAN (and later Steam) multiplayer for FIFA: Road to World Cup 98.
+// fifa98net.dll - LAN and Steam multiplayer for FIFA: Road to World Cup 98.
 //
 // Loaded by the entry stub in fifartwc.exe (see mod/patches/fifartwc.patch).
 // What it does, all at runtime inside the game process:
@@ -15,6 +15,8 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -147,6 +149,7 @@ static void trace(const char *dir, const uint8_t *sn, uint16_t ss, const uint8_t
 }
 
 static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_sock, const uint8_t *data, int len);
+static void steam_host(int on);
 
 // SAP agent. The host's SAP thread answers "find games" queries, but the game runs on one CPU core
 // and that thread often gets its turn only after ~1 s, longer than a joining player waits. So we
@@ -247,7 +250,6 @@ static void lan_send(const wirehdr_t *h, const uint8_t *data, int len)
     } else {
         const struct sockaddr_in *to = peer_find(h->dst_node);
         if (to) sendto(g_udp, (char *)buf, sizeof *h + len, 0, (const struct sockaddr *)to, sizeof *to);
-        else logf("LAN: no address for node %s, packet dropped", nodestr(h->dst_node));
     }
 }
 
@@ -270,26 +272,261 @@ static void lan_poll(void)
         }
 }
 
-// Sends one IPX packet from this node over the active network (or to ourselves).
+static void game_path(char *out, size_t n, const char *rel);
+
+// ---- Steam backend
+// steam_api.dll (32-bit flat API) is loaded at runtime; without it, or without a running Steam client,
+// the game simply plays on LAN. IPX packets travel as ISteamNetworkingMessages (Steam relay, no port
+// forwarding). Hosting creates a friends-only lobby + rich presence; a "find games" broadcast goes to
+// every friend that is in a lobby of this app, to invited friends and to known Steam peers.
+// AppID: 480 (Spacewar, Valve's test app) unless steam_appid.txt / SteamAppId say otherwise.
+
+#define SAPI __cdecl
+#define STEAM_APPID_DEFAULT "480"
+
+typedef struct { int32_t user; int32_t id; uint8_t *param; int32_t size; } CallbackMsg;
+typedef struct { int32_t type; int32_t size; union { uint64_t steamid; uint8_t buf[128]; } u; } NetIdentity;
+typedef struct {                        // SteamNetworkingMessage_t (only the first fields are used)
+    void *data; int32_t size; uint32_t conn; NetIdentity peer;
+} NetMessage;
+typedef struct { uint64_t game; uint32_t ip; uint16_t port, qport; uint64_t lobby; } FriendGameInfo;
+_Static_assert(sizeof(NetIdentity) == 136, "SteamNetworkingIdentity size");
+_Static_assert(offsetof(NetMessage, peer) == 16, "SteamNetworkingMessage_t layout");
+_Static_assert(offsetof(FriendGameInfo, lobby) == 16, "FriendGameInfo_t layout");
+
+enum { CB_RICH_JOIN = 337, CB_LOBBY_JOIN = 333, CB_LOBBY_CREATED = 513, CB_CALL_DONE = 703,
+       CB_MSG_SESSION_REQUEST = 1251, CB_MSG_SESSION_FAILED = 1252 };
+#define ID_STEAMID 16                    // k_ESteamNetworkingIdentityType_SteamID
+#define SEND_FLAGS (1 | 32)              // unreliable, no Nagle, auto-restart broken session
+
+static struct {
+    HMODULE dll; int ready; int32_t pipe; uint64_t me; uint32_t appid;
+    void *user, *friends, *mm, *nm, *utils;
+    uint64_t lobby, lobby_call; int hosting;
+    uint64_t targets[32]; int ntargets;  // Steam IDs that receive broadcasts
+    struct { uint8_t node[6]; uint64_t sid; } peers[MAX_PEERS]; int npeers;
+    DWORD last_frame, last_friends;
+    int (SAPI *InitFlat)(char *);
+    int32_t (SAPI *GetHSteamPipe)(void);
+    void (SAPI *MDInit)(void);
+    void (SAPI *MDRunFrame)(int32_t);
+    bool (SAPI *MDNext)(int32_t, CallbackMsg *);
+    void (SAPI *MDFree)(int32_t);
+    bool (SAPI *MDCallResult)(int32_t, uint64_t, void *, int, int, bool *);
+    void *(SAPI *User)(void);
+    uint64_t (SAPI *GetSteamID)(void *);
+    void *(SAPI *Friends)(void);
+    const char *(SAPI *PersonaName)(void *);
+    int (SAPI *FriendCount)(void *, int);
+    uint64_t (SAPI *FriendByIndex)(void *, int, int);
+    bool (SAPI *FriendGamePlayed)(void *, uint64_t, FriendGameInfo *);
+    const char *(SAPI *FriendName)(void *, uint64_t);
+    bool (SAPI *SetRichPresence)(void *, const char *, const char *);
+    void (SAPI *ClearRichPresence)(void *);
+    void *(SAPI *MM)(void);
+    uint64_t (SAPI *CreateLobby)(void *, int, int);
+    void (SAPI *LeaveLobby)(void *, uint64_t);
+    bool (SAPI *SetLobbyData)(void *, uint64_t, const char *, const char *);
+    void *(SAPI *NM)(void);
+    int (SAPI *SendMessageToUser)(void *, const NetIdentity *, const void *, uint32_t, int, int);
+    int (SAPI *ReceiveMessages)(void *, int, NetMessage **, int);
+    bool (SAPI *AcceptSession)(void *, const NetIdentity *);
+    void (SAPI *Release)(NetMessage *);
+    void *(SAPI *Utils)(void);
+    uint32_t (SAPI *GetAppID)(void *);
+    void *(SAPI *NU)(void);
+    void (SAPI *InitRelay)(void *);
+} st;
+
+static NetIdentity steam_identity(uint64_t sid)
+{
+    NetIdentity id; memset(&id, 0, sizeof id); id.type = ID_STEAMID; id.size = 8; id.u.steamid = sid; return id;
+}
+
+static void steam_add_target(uint64_t sid, const char *why)
+{
+    if (!sid || sid == st.me) return;
+    for (int i = 0; i < st.ntargets; i++) if (st.targets[i] == sid) return;
+    if (st.ntargets == 32) return;
+    st.targets[st.ntargets++] = sid;
+    logf("Steam: %s %s", why, st.FriendName ? st.FriendName(st.friends, sid) : "?");
+}
+
+static int steam_init(void)
+{
+    char dir[MAX_PATH]; game_path(dir, sizeof dir, "steam_api.dll");
+    st.dll = LoadLibraryA(dir);
+    if (!st.dll) { logf("Steam: no steam_api.dll, LAN only"); return 0; }
+#define SF(field, name) if (!(*(FARPROC *)&st.field = GetProcAddress(st.dll, name))) { logf("Steam: %s missing", name); return 0; }
+    SF(InitFlat, "SteamAPI_InitFlat") SF(GetHSteamPipe, "SteamAPI_GetHSteamPipe")
+    SF(MDInit, "SteamAPI_ManualDispatch_Init") SF(MDRunFrame, "SteamAPI_ManualDispatch_RunFrame")
+    SF(MDNext, "SteamAPI_ManualDispatch_GetNextCallback") SF(MDFree, "SteamAPI_ManualDispatch_FreeLastCallback")
+    SF(MDCallResult, "SteamAPI_ManualDispatch_GetAPICallResult")
+    SF(User, "SteamAPI_SteamUser_v023") SF(GetSteamID, "SteamAPI_ISteamUser_GetSteamID")
+    SF(Friends, "SteamAPI_SteamFriends_v017") SF(PersonaName, "SteamAPI_ISteamFriends_GetPersonaName")
+    SF(FriendCount, "SteamAPI_ISteamFriends_GetFriendCount") SF(FriendByIndex, "SteamAPI_ISteamFriends_GetFriendByIndex")
+    SF(FriendGamePlayed, "SteamAPI_ISteamFriends_GetFriendGamePlayed") SF(FriendName, "SteamAPI_ISteamFriends_GetFriendPersonaName")
+    SF(SetRichPresence, "SteamAPI_ISteamFriends_SetRichPresence") SF(ClearRichPresence, "SteamAPI_ISteamFriends_ClearRichPresence")
+    SF(MM, "SteamAPI_SteamMatchmaking_v009") SF(CreateLobby, "SteamAPI_ISteamMatchmaking_CreateLobby")
+    SF(LeaveLobby, "SteamAPI_ISteamMatchmaking_LeaveLobby") SF(SetLobbyData, "SteamAPI_ISteamMatchmaking_SetLobbyData")
+    SF(NM, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
+    SF(SendMessageToUser, "SteamAPI_ISteamNetworkingMessages_SendMessageToUser")
+    SF(ReceiveMessages, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel")
+    SF(AcceptSession, "SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser")
+    SF(Release, "SteamAPI_SteamNetworkingMessage_t_Release")
+    SF(Utils, "SteamAPI_SteamUtils_v010") SF(GetAppID, "SteamAPI_ISteamUtils_GetAppID")
+    SF(NU, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004") SF(InitRelay, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess")
+#undef SF
+    char appid[16]; char txt[MAX_PATH]; game_path(txt, sizeof txt, "steam_appid.txt");
+    if (!GetEnvironmentVariableA("SteamAppId", appid, sizeof appid) && GetFileAttributesA(txt) == INVALID_FILE_ATTRIBUTES)
+        SetEnvironmentVariableA("SteamAppId", STEAM_APPID_DEFAULT);
+    char err[1024] = "";
+    int r = st.InitFlat(err);
+    if (r != 0) { logf("Steam: not available (%d: %s), LAN only", r, err); return 0; }
+    st.MDInit();
+    st.pipe = st.GetHSteamPipe();
+    st.user = st.User(); st.friends = st.Friends(); st.mm = st.MM(); st.nm = st.NM(); st.utils = st.Utils();
+    st.me = st.GetSteamID(st.user); st.appid = st.GetAppID(st.utils);
+    st.InitRelay(st.NU());
+    st.ready = 1;
+    logf("Steam ready: %s, app %u", st.PersonaName(st.friends), st.appid);
+    return 1;
+}
+
+// friends that are in a lobby of this app may be hosting: they receive our "find games" broadcasts
+static void steam_scan_friends(void)
+{
+    int n = st.FriendCount(st.friends, 4 /* immediate */);
+    for (int i = 0; i < n; i++) {
+        uint64_t f = st.FriendByIndex(st.friends, i, 4);
+        FriendGameInfo gi;
+        if (st.FriendGamePlayed(st.friends, f, &gi) && (uint32_t)(gi.game & 0xFFFFFF) == st.appid && gi.lobby)
+            steam_add_target(f, "friend hosting:");
+    }
+}
+
+static void steam_learn(const uint8_t *node, uint64_t sid)
+{
+    for (int i = 0; i < st.npeers; i++) if (!memcmp(st.peers[i].node, node, 6)) { st.peers[i].sid = sid; return; }
+    if (st.npeers == MAX_PEERS) return;
+    memcpy(st.peers[st.npeers].node, node, 6); st.peers[st.npeers].sid = sid; st.npeers++;
+    logf("new Steam peer %s = %s", nodestr(node), st.FriendName(st.friends, sid));
+    steam_add_target(sid, "peer");
+}
+
+static uint64_t steam_find(const uint8_t *node)
+{
+    for (int i = 0; i < st.npeers; i++) if (!memcmp(st.peers[i].node, node, 6)) return st.peers[i].sid;
+    return 0;
+}
+
+static void steam_send_to(uint64_t sid, const uint8_t *buf, int len)
+{
+    NetIdentity id = steam_identity(sid);
+    st.SendMessageToUser(st.nm, &id, buf, len, SEND_FLAGS, 0);
+}
+
+static void steam_send(const wirehdr_t *h, const uint8_t *data, int len)
+{
+    uint8_t buf[sizeof(wirehdr_t) + MAX_PAYLOAD];
+    memcpy(buf, h, sizeof *h); memcpy(buf + sizeof *h, data, len);
+    if (!memcmp(h->dst_node, BCAST, 6)) {
+        for (int i = 0; i < st.ntargets; i++) steam_send_to(st.targets[i], buf, sizeof *h + len);
+    } else {
+        uint64_t sid = steam_find(h->dst_node);
+        if (sid) steam_send_to(sid, buf, sizeof *h + len);
+    }
+}
+
+static void steam_host(int on)
+{
+    if (!st.ready || on == st.hosting) return;
+    st.hosting = on;
+    if (on) {
+        st.lobby_call = st.CreateLobby(st.mm, 1 /* friends only */, 8);
+        st.SetRichPresence(st.friends, "status", "Hosting a FIFA 98 game");
+        logf("Steam: hosting, creating friends-only lobby");
+    } else {
+        if (st.lobby) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
+        st.ClearRichPresence(st.friends);
+        logf("Steam: stopped hosting");
+    }
+}
+
+static void steam_callbacks(void)
+{
+    st.MDRunFrame(st.pipe);
+    CallbackMsg cb;
+    while (st.MDNext(st.pipe, &cb)) {
+        if (cb.id == CB_CALL_DONE) {
+            uint64_t call; memcpy(&call, cb.param, 8);
+            if (call == st.lobby_call) {
+                uint8_t res[16]; bool failed = true;
+                if (st.MDCallResult(st.pipe, call, res, sizeof res, CB_LOBBY_CREATED, &failed) && !failed && *(int32_t *)res == 1) {
+                    memcpy(&st.lobby, res + 8, 8);
+                    st.SetLobbyData(st.mm, st.lobby, "game", "fifa98");
+                    char conn[64]; snprintf(conn, sizeof conn, "+connect_lobby %llu", (unsigned long long)st.lobby);
+                    st.SetRichPresence(st.friends, "connect", conn);
+                    logf("Steam: lobby %llu ready, friends can see the game", (unsigned long long)st.lobby);
+                    if (!st.hosting) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
+                } else logf("Steam: creating the lobby failed");
+            }
+        } else if (cb.id == CB_MSG_SESSION_REQUEST) {
+            NetIdentity *id = (NetIdentity *)cb.param;
+            st.AcceptSession(st.nm, id);
+        } else if (cb.id == CB_MSG_SESSION_FAILED) {
+            logf("Steam: connection to a player failed");
+        } else if (cb.id == CB_LOBBY_JOIN) {           // accepted an invite in the Steam overlay
+            uint64_t friend_; memcpy(&friend_, cb.param + 8, 8);
+            steam_add_target(friend_, "invite from");
+        } else if (cb.id == CB_RICH_JOIN) {            // "Join game" in the Steam friends list
+            uint64_t friend_; memcpy(&friend_, cb.param, 8);
+            steam_add_target(friend_, "join request for");
+        }
+        st.MDFree(st.pipe);
+    }
+}
+
+static void steam_poll(void)
+{
+    if (!st.ready) return;
+    DWORD now = GetTickCount();
+    if (now - st.last_frame >= 10) { st.last_frame = now; steam_callbacks(); }
+    if (now - st.last_friends >= 2000) { st.last_friends = now; steam_scan_friends(); }
+    NetMessage *msgs[32];
+    int n = st.ReceiveMessages(st.nm, 0, msgs, 32);
+    for (int i = 0; i < n; i++) {
+        NetMessage *m = msgs[i];
+        if (m->size >= (int)sizeof(wirehdr_t) && m->peer.type == ID_STEAMID) {
+            const wirehdr_t *h = (const wirehdr_t *)m->data;
+            if (h->magic == WIRE_MAGIC && h->ver == WIRE_VER && memcmp(h->src_node, g_node, 6)) {
+                steam_learn(h->src_node, m->peer.u.steamid);
+                deliver(h->src_node, h->src_sock, h->dst_node, h->dst_sock, (const uint8_t *)m->data + sizeof *h, m->size - sizeof *h);
+            }
+        }
+        st.Release(m);
+    }
+}
+
+// Sends one IPX packet from this node: broadcasts go to the LAN and to Steam targets,
+// unicasts take the route the peer was learned on.
 static void net_send(const uint8_t *dst_node, uint16_t dst_sock, uint16_t src_sock, const uint8_t *data, int len)
 {
     trace("SEND", g_node, src_sock, dst_node, dst_sock, data, len);
     if (!memcmp(dst_node, g_node, 6)) { deliver(g_node, src_sock, g_node, dst_sock, data, len); return; }
     wirehdr_t h = { WIRE_MAGIC, WIRE_VER, 0, { 0 }, src_sock, { 0 }, dst_sock };
     memcpy(h.src_node, g_node, 6); memcpy(h.dst_node, dst_node, 6);
-    if (g_mode == MODE_LAN) lan_send(&h, data, len);
+    int bcast = !memcmp(dst_node, BCAST, 6);
+    if (bcast || peer_find(dst_node)) lan_send(&h, data, len);
+    if (st.ready && (bcast || steam_find(dst_node))) steam_send(&h, data, len);
+    if (!bcast && !peer_find(dst_node) && !(st.ready && steam_find(dst_node)))
+        logf("no route to node %s, packet dropped", nodestr(dst_node));
 }
 
 static void net_poll(void)
 {
-    // debug: report gaps > 200 ms between the game's network calls (per thread, two threads)
-    static DWORD last[2], tid[2];
-    DWORD me = GetCurrentThreadId(), now = GetTickCount();
-    int k = tid[0] == me ? 0 : tid[1] == me ? 1 : !tid[0] ? 0 : 1;
-    if (tid[k] != me) { tid[k] = me; last[k] = now; }
-    if (now - last[k] > 200) logf("poll gap %lu ms on thread %lu", now - last[k], me);
-    last[k] = now;
-    if (g_mode == MODE_LAN) lan_poll();
+    lan_poll();
+    steam_poll();
 }
 
 static int net_ready(void)
@@ -353,7 +590,7 @@ static int WSAAPI my_bind(SOCKET s, const struct sockaddr *name, int namelen)
         }
         for (int i = 0; i < MAX_SOCKS; i++)
             if (g_socks[i].used && &g_socks[i] != v && g_socks[i].port == port) { r = fail(WSAEADDRINUSE); break; }
-        if (!r) v->port = port;
+        if (!r) { v->port = port; if (port == SAP_SOCK_N) steam_host(1); }   // the host binds the SAP socket
         logf("bind(%08X, socket %04X) = %d", (unsigned)s, ntohs(port), r);
     }
     LeaveCriticalSection(&g_cs);
@@ -480,7 +717,7 @@ static int WSAAPI my_closesocket(SOCKET s)
     if (!v) r = fail(WSAENOTSOCK);
     else {
         while (v->head) { pkt_t *p = v->head; v->head = p->next; free(p); }
-        if (v->port == SAP_SOCK_N && g_sap_len) { g_sap_len = 0; logf("SAP agent: stopped advertising"); }
+        if (v->port == SAP_SOCK_N) { g_sap_len = 0; steam_host(0); }   // host stopped advertising
         logf("closesocket(%08X, socket %04X)  [from %p]", (unsigned)s, ntohs(v->port), __builtin_return_address(0));
         memset(v, 0, sizeof *v);
         if (!open_count()) set_cores(0);
@@ -521,7 +758,8 @@ void register_transports(void)
 {
     EnterCriticalSection(&g_cs);
     if (!IPX_REGISTERED) {
-        add_transport(g_desc_lan, "LAN", GUID_LAN, open_lan);
+        int steam = steam_init();
+        add_transport(g_desc_lan, steam ? "LAN + Steam" : "LAN", GUID_LAN, open_lan);
         IPX_REGISTERED = 1;
     }
     LeaveCriticalSection(&g_cs);

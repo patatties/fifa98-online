@@ -38,8 +38,10 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] `fifa98net.dll` (mod/net), loaded by the entry stub; registers "LAN" in the game's transport registry
       (service table must be the game's `005701EC`) and replaces the Winsock imports with a virtual IPX network
 - [x] LAN transport: UDP broadcast discovery (port 21398, SO_REUSEADDR) + direct UDP; node = random 6 bytes per instance
-- [ ] One combined "Online" transport: host is findable on LAN and by Steam friends at the same time; join list shows both
-- [ ] Steam backend: friends-only lobby when hosting, friends' lobbies (and invites) become join-list entries, P2P over `ISteamNetworkingMessages`
+- [x] One combined transport "LAN + Steam" ("LAN" when Steam is not available): broadcasts go to the LAN and to Steam targets, unicasts take the route the peer was learned on
+- [x] Steam backend (2026-12-03): steam_api.dll loaded at runtime (flat API, ManualDispatch), AppID 480 unless steam_appid.txt/SteamAppId; host binds SAP socket → friends-only lobby + rich presence; friends in a lobby of this app, invites ("Join game"/lobby invite) and known peers receive "find games"; traffic over `ISteamNetworkingMessages` (relay). Tested alone: init, lobby create/leave, LAN still fine. **Needs a 2nd Steam account/PC to test joining.**
+- [ ] steam_api.dll is not in git (Valve redistributable): copy a 32-bit one into the game folder (now taken from Generals Zero Hour)
+- [ ] AppID 480 = "Spacewar": friends see that game; invites cannot start FIFA when it is not running
 - [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) â€“ no longer used by the game
 - [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
 - [ ] With Steam: use the Steam name instead of a random star?
@@ -54,9 +56,10 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
       Multiplayer, Find or host a game, Host Game / Join Game, Player Name, Network, Lobby, Chat, Kick Player, No games found
 - [x] Modem/serial screens unreachable (old chooser "mnselect" skipped)
 - [ ] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` â†’ `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
-- [ ] Hide the Network protocol button once LAN + Steam are one transport
+- [ ] Hide the Network protocol button (only one transport now: "LAN + Steam")
 - Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
-- [ ] Lobby: Steam invite from the lobby screen
+- [ ] Lobby: Steam invite from the lobby screen (now: Steam overlay Shift+Tab → invite, works because the host is in a lobby)
+- [x] Main menu "Match Select" → "Local Game"; player name editable in the game browser (field already existed; a typed name is kept)
 
 ### Test
 - [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host â†’ Match Select â†’
@@ -69,4 +72,5 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
+
 
