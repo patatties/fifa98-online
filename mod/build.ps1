@@ -28,3 +28,14 @@ if (-not (Test-Path $origText)) {
 }
 & (Join-Path $tool 'bin\out\petool.exe') langpatch $origText (Join-Path $game 'COMMON') (Join-Path $PSScriptRoot 'patches\text.patch')
 if ($LASTEXITCODE -ne 0) { throw 'text patch failed' }
+
+# Title graphic of the multiplayer screens: "modem/network" -> "multiplayer", built from the game's own
+# title font (glyphs from the main menu / penalty / modem titles). Original kept in _original\FEPACK.
+$origFe = Join-Path $game '_original\FEPACK'
+if (-not (Test-Path (Join-Path $origFe 'MODNET.ALL'))) {
+    New-Item -ItemType Directory -Force $origFe | Out-Null
+    Copy-Item (Join-Path $game 'FEPACK\MODNET.ALL') $origFe
+}
+& (Join-Path $tool 'bin\out\petool.exe') mktitle (Join-Path $origFe 'MODNET.ALL') (Join-Path $game 'FEPACK\MAINMENU.ALL') (Join-Path $game 'FEPACK\PENALTY.ALL') (Join-Path $game 'FEPACK\MODNET.ALL') multiplayer | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'title graphic failed' }
+Write-Host 'built multiplayer title graphic'

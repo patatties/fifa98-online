@@ -1,4 +1,4 @@
-# FIFA 98 (Road to World Cup 98) – to-do
+﻿# FIFA 98 (Road to World Cup 98) â€“ to-do
 
 Goal: FIFA 98 runs on modern Windows from one portable folder, and multiplayer works
 **in-game** over **LAN** and **Steam** (invite friends, no port forwarding). Modem, serial
@@ -9,16 +9,16 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 
 ## Done
 
-- [x] Memory check fixed in the exe (GlobalMemoryStatus overflow at >2 GB RAM → "initmem - INSUFFICIENT MEMORY")
-- [x] 3D card check forced to Voodoo → Glide via dgVoodoo, no registry key needed
+- [x] Memory check fixed in the exe (GlobalMemoryStatus overflow at >2 GB RAM â†’ "initmem - INSUFFICIENT MEMORY")
+- [x] 3D card check forced to Voodoo â†’ Glide via dgVoodoo, no registry key needed
 - [x] Single-CPU affinity via an entry-point stub in the exe (intro videos deadlocked on multi-core)
-- [x] dgVoodoo 2.87.6 incl. `DDraw.dll`/`D3DImm.dll`, `FullScreenMode = true` → stays fullscreen
+- [x] dgVoodoo 2.87.6 incl. `DDraw.dll`/`D3DImm.dll`, `FullScreenMode = true` â†’ stays fullscreen
 - [x] Sound: DSOAL r648 (`dsound.dll` + `dsoal-aldrv.dll` + `alsoft.ini`) fixes the echo/clipping of the game's WRITEPRIMARY mixer
 - [x] All exe patches documented in `mod/patches/fifartwc.patch`, rebuilt by `mod/build.ps1` (verified byte-identical)
 - [x] Old siljo-planet host/join scripts moved to `_backup_siljo/`
 - [x] Private GitHub repo
 
-## To do – multiplayer in-game (Steam + LAN)
+## To do â€“ multiplayer in-game (Steam + LAN)
 
 ### Research
 - [x] Network layer mapped. Transport registry: descriptors at `006134B0[]`, state blocks at `00613490[]`, count `0055D34C`.
@@ -26,7 +26,7 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
       (+14 init/WSAStartup, +18 shutdown, +1C open `004B3A78`, +20 close, +28 advertise (SAP host thread `00513230`),
       +2C stop advertising, +30 query games (SAP query `00512DD0`), +4C data ready, +50 send `004B3E54`, +54 recv `004B3F8C`, ...).
       IPX registers once in `004B4180`, called from network menu init `00437957`. openpacketconnection picks the transport by GUID.
-- [x] Menu: the protocol list is built from the registry (`getnetservices` → `SERVICELIST`, currently only "IPX");
+- [x] Menu: the protocol list is built from the registry (`getnetservices` â†’ `SERVICELIST`, currently only "IPX");
       found games go into `GAMELIST` (max 32). Menu screens are `FEPACK/MODNET.ALL`, `MN*.ALL`; texts in `COMMON/FC*.BIN`.
 - [x] Winsock use: only AF_IPX datagram sockets (`socket/bind/getsockname/setsockopt/ioctlsocket/sendto/recvfrom/select/closesocket`),
       import thunks at `0053E9B6..0053EA1C`, IAT `0053F5DC..0053F60C`. Discovery = Novell SAP (socket `0x452`, service type `0x8BE`).
@@ -40,32 +40,33 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] LAN transport: UDP broadcast discovery (port 21398, SO_REUSEADDR) + direct UDP; node = random 6 bytes per instance
 - [ ] One combined "Online" transport: host is findable on LAN and by Steam friends at the same time; join list shows both
 - [ ] Steam backend: friends-only lobby when hosting, friends' lobbies (and invites) become join-list entries, P2P over `ISteamNetworkingMessages`
-- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
+- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) â€“ no longer used by the game
 - [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
 - [ ] With Steam: use the Steam name instead of a random star?
 - [x] SAP agent in the DLL answers "find games" queries for the host at once (host SAP thread is slow)
 - [x] Two CPU cores while a network session is open (on one core the host stalls ~1 s and joins failed); 1 core otherwise for the intro videos. Watch for multi-core trouble in matches
 
 ### Menu (option A: modern flow in the original FIFA 98 style, chosen 2026-12-03)
-Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connect*) → *Network Connect Menu*
-(Games list, Machine Name, Network Protocol, Join / Initiate) → *Master-Initiate Menu* (lobby: message box, machine names, Eject, ✓).
-- [x] Main menu "Modem/Network" → "Multiplayer", straight to the game browser ("mncon"); Back → main menu (exe patch, 2026-12-03)
+Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Network Connect*) â†’ *Network Connect Menu*
+(Games list, Machine Name, Network Protocol, Join / Initiate) â†’ *Master-Initiate Menu* (lobby: message box, machine names, Eject, âœ“).
+- [x] Main menu "Modem/Network" â†’ "Multiplayer", straight to the game browser ("mncon"); Back â†’ main menu (exe patch, 2026-12-03)
 - [x] Texts modernised in 7 languages (`mod/patches/text.patch`, applied by build.ps1 to `_originalCOMMON`):
       Multiplayer, Find or host a game, Host Game / Join Game, Player Name, Network, Lobby, Chat, Kick Player, No games found
 - [x] Modem/serial screens unreachable (old chooser "mnselect" skipped)
-- [ ] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` → `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
+- [ ] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` â†’ `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
 - [ ] Hide the Network protocol button once LAN + Steam are one transport
 - Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
 - [ ] Lobby: Steam invite from the lobby screen
 
 ### Test
-- [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host → Match Select →
-      Friendly → Team Select → Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
+- [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host â†’ Match Select â†’
+      Friendly â†’ Team Select â†’ Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
 - [x] Join reliability: 3/3 joins with SAP agent + 2 cores (`mod/test/lan2.ps1`, ~30 s per run; intros skipped with space)
-- [ ] LAN: full match (needs real keyboard input per window – controller select reads the keyboard directly), then two PCs
+- [ ] LAN: full match (needs real keyboard input per window â€“ controller select reads the keyboard directly), then two PCs
 - [ ] Steam: two PCs with different Steam accounts (needs a friend/second account)
 - [ ] Full match over each transport without desync
 
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
+

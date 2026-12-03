@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Iced.Intel;
 
 // usage:
@@ -36,6 +36,27 @@ if (mode == "bigf")
             Directory.CreateDirectory(args[2]); File.WriteAllBytes(p, d[off..(off + size)]);
         }
     }
+    return;
+}
+if (mode == "fsh2bmp")
+{
+    // fsh2bmp <file.fsh> <outdir>: decode every image of an EA FSH (SHPI) to 32-bit BMP
+    var d = File.ReadAllBytes(args[1]);
+    Directory.CreateDirectory(args[2]);
+    foreach (var img in Fsh.Read(d))
+    {
+        var p = Path.Combine(args[2], $"{Path.GetFileNameWithoutExtension(args[1])}_{img.Name}.bmp");
+        Fsh.WriteBmp(p, img.W, img.H, img.Argb);
+        Console.WriteLine($"{img.Name} type {img.Type:X2} {img.W}x{img.H} -> {p}");
+    }
+    return;
+}
+if (mode == "mktitle")
+{
+    // mktitle <MODNET.ALL> <MAINMENU.ALL> <PENALTY.ALL> <out.ALL> <word> [debugdir]
+    // Replaces the "modem/network" title text in every language image of mdntitl.fsh with <word>,
+    // built from the original title font glyphs of "main menu", "penalty shootout" and "modem/network".
+    Title.Make(args[1], args[2], args[3], args[4], args[5], args.Length > 6 ? args[6] : null);
     return;
 }
 if (mode == "unref")
@@ -197,6 +218,222 @@ switch (mode)
             a += (uint)(e - o + 1);
         }
         break;
+    }
+}
+
+record FshImage(string Name, int Type, int W, int H, int PixOff, int PalOff, uint[] Argb, uint[] Pal);
+
+static class Fsh
+{
+    // SHPI: "SHPI", size, count, dir id; then count x (4-char name, offset). Image block: type byte,
+    // 3-byte offset to the next block (0 = last), w, h, cx, cy, px, py; then pixels; attached blocks
+    // (palette type 0x2A=ARGB32, 0x24=RGB24, 0x22=6-bit VGA) follow via the next-offset chain.
+    public static List<FshImage> Read(byte[] d)
+    {
+        var list = new List<FshImage>();
+        int n = BitConverter.ToInt32(d, 8);
+        for (int k = 0; k < n; k++)
+        {
+            string name = Encoding.ASCII.GetString(d, 16 + k * 8, 4);
+            int off = BitConverter.ToInt32(d, 20 + k * 8);
+            int type = d[off], w = BitConverter.ToUInt16(d, off + 4), h = BitConverter.ToUInt16(d, off + 6);
+            int pix = off + 16;
+            uint[] pal = null; int palOff = -1;
+            for (int b = off; ;)
+            {
+                int next = d[b + 1] | d[b + 2] << 8 | d[b + 3] << 16;
+                if (next == 0) break;
+                b += next;
+                int t = d[b];
+                if (t == 0x2A || t == 0x24 || t == 0x22)
+                {
+                    int cnt = BitConverter.ToUInt16(d, b + 4); pal = new uint[256]; palOff = b;
+                    for (int i = 0; i < cnt && i < 256; i++)
+                        pal[i] = t == 0x2A ? BitConverter.ToUInt32(d, b + 16 + i * 4)
+                               : t == 0x24 ? 0xFF000000u | (uint)d[b + 16 + i * 3 + 2] << 16 | (uint)d[b + 16 + i * 3 + 1] << 8 | d[b + 16 + i * 3]
+                               : 0xFF000000u | (uint)(d[b + 16 + i * 3] << 2) << 16 | (uint)(d[b + 17 + i * 3] << 2) << 8 | (uint)(d[b + 18 + i * 3] << 2);
+                }
+            }
+            var argb = new uint[w * h];
+            for (int i = 0; i < w * h; i++)
+                argb[i] = type switch
+                {
+                    0x7B => pal != null ? pal[d[pix + i]] : 0xFF000000u | (uint)(d[pix + i] * 0x010101),
+                    0x7D => BitConverter.ToUInt32(d, pix + i * 4),
+                    0x78 => Rgb565(BitConverter.ToUInt16(d, pix + i * 2)),
+                    _ => 0xFFFF00FF,
+                };
+            list.Add(new FshImage(name, type, w, h, pix, palOff, argb, pal));
+        }
+        return list;
+    }
+
+    static uint Rgb565(ushort v) => 0xFF000000u | (uint)((v >> 11) * 255 / 31) << 16 | (uint)(((v >> 5) & 63) * 255 / 63) << 8 | (uint)((v & 31) * 255 / 31);
+
+    public static void WriteBmp(string path, int w, int h, uint[] argb)
+    {
+        using var f = new BinaryWriter(File.Create(path));
+        int size = 54 + w * h * 4;
+        f.Write((ushort)0x4D42); f.Write(size); f.Write(0); f.Write(54);
+        f.Write(40); f.Write(w); f.Write(-h); f.Write((ushort)1); f.Write((ushort)32); f.Write(0); f.Write(w * h * 4); f.Write(2835); f.Write(2835); f.Write(0); f.Write(0);
+        foreach (var px in argb) f.Write(px | 0xFF000000u);
+    }
+}
+
+static class Title
+{
+    const int Zone = 46;                 // title text lives in rows 0..Zone-1
+    record Glyph(char C, List<(int x, int y, float a)> Px, int W);   // x from bbox left, y relative to baseline
+
+    static int Min3(uint c) => Math.Min((int)(c >> 16 & 255), Math.Min((int)(c >> 8 & 255), (int)(c & 255)));
+    static float Alpha(uint c) => Math.Clamp((Min3(c) - 45) / 200f, 0f, 1f);
+
+    static byte[] FileIn(byte[] all, string name, out int off)
+    {
+        foreach (var (n, o, s) in Ea.Bigf(all)) if (n == name) { off = o; return all[o..(o + s)]; }
+        throw new Exception($"{name} not found");
+    }
+
+    // connected bright components in the title zone, i-dots merged with their stem, left to right
+    static List<List<(int x, int y)>> Components(FshImage img, int minX)
+    {
+        int w = img.W, h = Math.Min(img.H, Zone);
+        // eroded bright mask: thin bar outlines disappear, letter strokes stay
+        bool B(int x, int y) => x >= 0 && y >= 0 && x < w && y < img.H && Min3(img.Argb[y * w + x]) >= 150;
+        bool Core(int x, int y) => B(x, y) && B(x - 1, y) && B(x + 1, y) && B(x, y - 1) && B(x, y + 1);
+        var seen = new bool[w * h]; var comps = new List<List<(int x, int y)>>();
+        for (int y = 0; y < h; y++)
+            for (int x = minX; x < w; x++)
+            {
+                if (seen[y * w + x] || !Core(x, y)) continue;
+                var c = new List<(int, int)>(); var st = new Stack<(int, int)>(); st.Push((x, y)); seen[y * w + x] = true;
+                while (st.Count > 0)
+                {
+                    var (px, py) = st.Pop(); c.Add((px, py));
+                    for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = px + dx, ny = py + dy;
+                        if (nx < minX || ny < 0 || nx >= w || ny >= h || seen[ny * w + nx] || !Core(nx, ny)) continue;
+                        seen[ny * w + nx] = true; st.Push((nx, ny));
+                    }
+                }
+                if (c.Count >= 4) comps.Add(c);
+            }
+        comps.Sort((a, b) => a.Min(p => p.x).CompareTo(b.Min(p => p.x)));
+        for (int i = 0; i + 1 < comps.Count; i++)                 // merge dot above stem (i)
+        {
+            var a = comps[i]; var b = comps[i + 1];
+            int acx = (a.Min(p => p.x) + a.Max(p => p.x)) / 2, bcx = (b.Min(p => p.x) + b.Max(p => p.x)) / 2;
+            bool stacked = a.Max(p => p.y) < b.Min(p => p.y) || b.Max(p => p.y) < a.Min(p => p.y);
+            if (stacked && Math.Abs(acx - bcx) <= 6) { a.AddRange(b); comps.RemoveAt(i + 1); i--; }
+        }
+        comps.RemoveAll(c => c.Max(p => p.y) - c.Min(p => p.y) < 10);   // bar outline bits, not letters
+        return comps;
+    }
+
+    static int Baseline(List<List<(int x, int y)>> comps, string letters)
+    {
+        var ys = new List<int>();
+        for (int i = 0; i < comps.Count; i++) if (!"pyjgq/".Contains(letters[i])) ys.Add(comps[i].Max(p => p.y));
+        ys.Sort(); return ys[ys.Count / 2];
+    }
+
+    static void Learn(Dictionary<char, Glyph> lib, List<int> gaps, FshImage img, string word, int minX)
+    {
+        string letters = word.Replace(" ", "");
+        var comps = Components(img, minX);
+        if (comps.Count != letters.Length) throw new Exception($"'{word}': {comps.Count} components for {letters.Length} letters: " + string.Join(" ", comps.Select(c => $"[{c.Min(p => p.x)}-{c.Max(p => p.x)},{c.Min(p => p.y)}-{c.Max(p => p.y)} n{c.Count}]")));
+        int bl = Baseline(comps, letters);
+        for (int i = 0; i < comps.Count; i++)
+        {
+            var c = comps[i]; int x0 = c.Min(p => p.x), x1 = c.Max(p => p.x), y0 = c.Min(p => p.y), y1 = c.Max(p => p.y);
+            var core = new HashSet<(int, int)>(c);
+            var px = new List<(int, int, float)>();
+            for (int y = Math.Max(0, y0 - 3); y <= Math.Min(img.H - 1, y1 + 3); y++)
+                for (int x = x0 - 3; x <= x1 + 3; x++)
+                {
+                    bool near = false;
+                    for (int dy = -3; dy <= 3 && !near; dy++) for (int dx = -3; dx <= 3 && !near; dx++) near = core.Contains((x + dx, y + dy));
+                    float a = Alpha(img.Argb[y * img.W + x]);
+                    if (near && a > 0.02f) px.Add((x - x0, y - bl, a));
+                }
+            if (!lib.ContainsKey(letters[i])) lib[letters[i]] = new Glyph(letters[i], px, x1 - x0 + 1);
+            if (i + 1 < comps.Count && word.IndexOf(' ') != i + 1 - 0) gaps.Add(comps[i + 1].Min(p => p.x) - x1);
+        }
+    }
+
+    public static void Make(string modnet, string mainmenu, string penalty, string outAll, string word, string dbg)
+    {
+        var mn = Ea.Load(modnet); var mm = Ea.Load(mainmenu); var pn = Ea.Load(penalty);
+        var lib = new Dictionary<char, Glyph>(); var gaps = new List<int>();
+        Learn(lib, gaps, Fsh.Read(FileIn(mm, "menutitl.fsh", out _)).First(i => i.Name == "titl"), "main menu", 326);
+        Learn(lib, gaps, Fsh.Read(FileIn(pn, "pentitle.fsh", out _)).First(i => i.Name == "titl"), "penalty shootout", 200);
+        Learn(lib, gaps, Fsh.Read(FileIn(mn, "mdntitl.fsh", out _)).First(i => i.Name == "titl"), "modem/network", 200);
+        gaps.Sort(); int gap = gaps[gaps.Count / 2];
+        Console.WriteLine($"glyphs: {new string(lib.Keys.OrderBy(c => c).ToArray())}, letter gap {gap}");
+
+        var fshBytes = FileIn(mn, "mdntitl.fsh", out int fshOff);
+        foreach (var img in Fsh.Read(fshBytes))
+        {
+            int w = img.W, h = img.H;
+            var old = Components(img, 150);
+            int textL = old.Min(c => c.Min(p => p.x)), textR = old.Max(c => c.Max(p => p.x));
+            var ys = old.Select(c => c.Max(p => p.y)).OrderBy(v => v).ToList(); int bl = ys[ys.Count / 2];
+            // 1. erase old text: mask = bright pixels in the text area, dilated; refill from the same row further left
+            var mask = new bool[w * h];
+            for (int y = 0; y < Math.Min(h, Zone); y++)
+                for (int x = textL - 3; x < w; x++)
+                    if (Alpha(img.Argb[y * w + x]) > 0.02f)
+                        for (int dy = -2; dy <= 2; dy++) for (int dx = -2; dx <= 2; dx++)
+                        {
+                            int nx = x + dx, ny = y + dy;
+                            if (nx >= 0 && nx < w && ny >= 0 && ny < h) mask[ny * w + nx] = true;
+                        }
+            var px = (uint[])img.Argb.Clone();
+            int period = textR - textL + 8;
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    if (!mask[y * w + x]) continue;
+                    int sx = x - period; while (sx >= 0 && mask[y * w + sx]) sx -= 7;
+                    if (sx < 0) { sx = x; while (sx > 0 && mask[y * w + sx]) sx--; }
+                    px[y * w + x] = img.Argb[y * w + sx];
+                }
+            // 2. lay out the new word right-aligned at the old text's right edge, same baseline
+            int total = word.Sum(c => lib[c].W) + gap * (word.Length - 1);
+            int x0 = textR - total + 1;
+            foreach (var ch in word)
+            {
+                var g = lib[ch];
+                foreach (var (gx, gy, a) in g.Px)
+                {
+                    int x = x0 + gx, y = bl + gy;
+                    if (x < 0 || x >= w || y < 0 || y >= h) continue;
+                    uint b = px[y * w + x];
+                    int r = (int)(a * 255 + (1 - a) * (b >> 16 & 255)), gg = (int)(a * 255 + (1 - a) * (b >> 8 & 255)), bb = (int)(a * 255 + (1 - a) * (b & 255));
+                    px[y * w + x] = 0xFF000000u | (uint)r << 16 | (uint)gg << 8 | (uint)bb;
+                }
+                x0 += g.W + gap;
+            }
+            // 3. back to the image's own palette
+            for (int i = 0; i < w * h; i++)
+            {
+                if (px[i] == img.Argb[i]) continue;
+                int best = 0, bd = int.MaxValue;
+                for (int k = 0; k < 256; k++)
+                {
+                    uint p = img.Pal[k];
+                    int dr = (int)(p >> 16 & 255) - (int)(px[i] >> 16 & 255), dg = (int)(p >> 8 & 255) - (int)(px[i] >> 8 & 255), db = (int)(p & 255) - (int)(px[i] & 255);
+                    int dd = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                    if (dd < bd) { bd = dd; best = k; }
+                }
+                mn[fshOff + img.PixOff + i] = (byte)best;
+                px[i] = img.Pal[best];
+            }
+            if (dbg != null) { Directory.CreateDirectory(dbg); Fsh.WriteBmp(Path.Combine(dbg, $"title_{img.Name}.bmp"), w, h, px); }
+            Console.WriteLine($"{img.Name}: old text x {textL}..{textR}, baseline {bl}");
+        }
+        File.WriteAllBytes(outAll, mn);
     }
 }
 
