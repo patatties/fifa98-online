@@ -1,4 +1,4 @@
-# FIFA 98 (Road to World Cup 98) â€“ to-do
+# FIFA 98 (Road to World Cup 98) – to-do
 
 Goal: FIFA 98 runs on modern Windows from one portable folder, and multiplayer works
 **in-game** over **LAN** and **Steam** (invite friends, no port forwarding). Modem, serial
@@ -9,16 +9,16 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 
 ## Done
 
-- [x] Memory check fixed in the exe (GlobalMemoryStatus overflow at >2 GB RAM â†’ "initmem - INSUFFICIENT MEMORY")
-- [x] 3D card check forced to Voodoo â†’ Glide via dgVoodoo, no registry key needed
+- [x] Memory check fixed in the exe (GlobalMemoryStatus overflow at >2 GB RAM → "initmem - INSUFFICIENT MEMORY")
+- [x] 3D card check forced to Voodoo → Glide via dgVoodoo, no registry key needed
 - [x] Single-CPU affinity via an entry-point stub in the exe (intro videos deadlocked on multi-core)
-- [x] dgVoodoo 2.87.6 incl. `DDraw.dll`/`D3DImm.dll`, `FullScreenMode = true` â†’ stays fullscreen
+- [x] dgVoodoo 2.87.6 incl. `DDraw.dll`/`D3DImm.dll`, `FullScreenMode = true` → stays fullscreen
 - [x] Sound: DSOAL r648 (`dsound.dll` + `dsoal-aldrv.dll` + `alsoft.ini`) fixes the echo/clipping of the game's WRITEPRIMARY mixer
 - [x] All exe patches documented in `mod/patches/fifartwc.patch`, rebuilt by `mod/build.ps1` (verified byte-identical)
 - [x] Old siljo-planet host/join scripts moved to `_backup_siljo/`
 - [x] Private GitHub repo
 
-## To do â€“ multiplayer in-game (Steam + LAN)
+## To do – multiplayer in-game (Steam + LAN)
 
 ### Research
 - [x] Network layer mapped. Transport registry: descriptors at `006134B0[]`, state blocks at `00613490[]`, count `0055D34C`.
@@ -26,7 +26,7 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
       (+14 init/WSAStartup, +18 shutdown, +1C open `004B3A78`, +20 close, +28 advertise (SAP host thread `00513230`),
       +2C stop advertising, +30 query games (SAP query `00512DD0`), +4C data ready, +50 send `004B3E54`, +54 recv `004B3F8C`, ...).
       IPX registers once in `004B4180`, called from network menu init `00437957`. openpacketconnection picks the transport by GUID.
-- [x] Menu: the protocol list is built from the registry (`getnetservices` â†’ `SERVICELIST`, currently only "IPX");
+- [x] Menu: the protocol list is built from the registry (`getnetservices` → `SERVICELIST`, currently only "IPX");
       found games go into `GAMELIST` (max 32). Menu screens are `FEPACK/MODNET.ALL`, `MN*.ALL`; texts in `COMMON/FC*.BIN`.
 - [x] Winsock use: only AF_IPX datagram sockets (`socket/bind/getsockname/setsockopt/ioctlsocket/sendto/recvfrom/select/closesocket`),
       import thunks at `0053E9B6..0053EA1C`, IAT `0053F5DC..0053F60C`. Discovery = Novell SAP (socket `0x452`, service type `0x8BE`).
@@ -40,32 +40,32 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] LAN transport: UDP broadcast discovery (port 21398, SO_REUSEADDR) + direct UDP; node = random 6 bytes per instance
 - [x] One combined transport "LAN + Steam" ("LAN" when Steam is not available): broadcasts go to the LAN and to Steam targets, unicasts take the route the peer was learned on
 - [x] Steam backend (2026-12-03): steam_api.dll loaded at runtime (flat API, ManualDispatch), AppID 480 unless steam_appid.txt/SteamAppId; host binds SAP socket → friends-only lobby + rich presence; friends in a lobby of this app, invites ("Join game"/lobby invite) and known peers receive "find games"; traffic over `ISteamNetworkingMessages` (relay). Tested alone: init, lobby create/leave, LAN still fine. **Needs a 2nd Steam account/PC to test joining.**
-- [ ] steam_api.dll is not in git (Valve redistributable): copy a 32-bit one into the game folder (now taken from Generals Zero Hour)
+- [x] steam_api.dll in git (32-bit, from Generals Zero Hour) and inside FIFA98.exe
 - [ ] AppID 480 = "Spacewar": friends see that game; invites cannot start FIFA when it is not running
-- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) â€“ no longer used by the game
+- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
 - [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
 - [ ] With Steam: use the Steam name instead of a random star?
 - [x] SAP agent in the DLL answers "find games" queries for the host at once (host SAP thread is slow)
 - [x] Two CPU cores while a network session is open (on one core the host stalls ~1 s and joins failed); 1 core otherwise for the intro videos. Watch for multi-core trouble in matches
 
 ### Menu (option A: modern flow in the original FIFA 98 style, chosen 2026-12-03)
-Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Network Connect*) â†’ *Network Connect Menu*
-(Games list, Machine Name, Network Protocol, Join / Initiate) â†’ *Master-Initiate Menu* (lobby: message box, machine names, Eject, âœ“).
-- [x] Main menu "Modem/Network" â†’ "Multiplayer", straight to the game browser ("mncon"); Back â†’ main menu (exe patch, 2026-12-03)
+Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connect*) → *Network Connect Menu*
+(Games list, Machine Name, Network Protocol, Join / Initiate) → *Master-Initiate Menu* (lobby: message box, machine names, Eject, âœ“).
+- [x] Main menu "Modem/Network" → "Multiplayer", straight to the game browser ("mncon"); Back → main menu (exe patch, 2026-12-03)
 - [x] Texts modernised in 7 languages (`mod/patches/text.patch`, applied by build.ps1 to `_originalCOMMON`):
       Multiplayer, Find or host a game, Host Game / Join Game, Player Name, Network, Lobby, Chat, Kick Player, No games found
 - [x] Modem/serial screens unreachable (old chooser "mnselect" skipped)
-- [ ] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` â†’ `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
+- [x] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` → `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
 - [ ] Hide the Network protocol button (only one transport now: "LAN + Steam")
 - Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
 - [ ] Lobby: Steam invite from the lobby screen (now: Steam overlay Shift+Tab → invite, works because the host is in a lobby)
 - [x] Main menu "Match Select" → "Local Game"; player name editable in the game browser (field already existed; a typed name is kept)
 
 ### Test
-- [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host â†’ Match Select â†’
-      Friendly â†’ Team Select â†’ Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
+- [x] LAN, two instances on one PC (2026-12-03): game found, joined, lobby "Siljo / Siljo 1", host → Match Select →
+      Friendly → Team Select → Controller Select, all in sync on both. (`mod/test/lan2.ps1`, `FIFA98_MULTI=1` allows a 2nd instance)
 - [x] Join reliability: 3/3 joins with SAP agent + 2 cores (`mod/test/lan2.ps1`, ~30 s per run; intros skipped with space)
-- [ ] LAN: full match (needs real keyboard input per window â€“ controller select reads the keyboard directly), then two PCs
+- [ ] LAN: full match (needs real keyboard input per window – controller select reads the keyboard directly), then two PCs
 - [ ] Steam: two PCs with different Steam accounts (needs a friend/second account)
 - [ ] Full match over each transport without desync
 
@@ -76,7 +76,7 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 - [x] Public repo + first release **v0.1.0** (2026-12-04): https://github.com/patatties/fifa98-online/releases/tag/v0.1.0 (patch FIFA98.exe)
 - [x] Patch FIFA98.exe updates itself from the latest GitHub release at every start (tested 0.0.9 -> 0.1.0); `-noupdate`; `mod/release.ps1` publishes (raise `mod/VERSION` first)
 - [ ] Icon for FIFA98.exe (patch build must not embed EA's icon: draw our own)
-- [ ] SmartScreen warning for unsigned exe (expected; mention in README)
+- [x] SmartScreen warning for unsigned exe: explained in the README
 
 ## Multiplayer input (feedback 2026-12-03)
 - [x] Alt+Tab / Windows key work again (game's WH_KEYBOARD hook not installed); cursor recentring only while the game window is active
@@ -86,12 +86,12 @@ Flow today: Main Menu â†’ *Modem/Network* â†’ (*Modem Connect* | *Netw
 - [x] Joiner can leave the lobby: own Windows pointer there, X runs the disconnect action (`456150`) on his PC only (2026-12-04)
 - [x] Team Select (`fteamsel`): host left team, joiner right team; owner function `441170` replaced (deterministic from the shared records) (2026-12-04)
 - [ ] Controller Select (`fcontrol`): each PC may only move its own controllers to its own side (host left, joiner right)
-- [ ] New flow (user, 2026-12-04): Multiplayer → choose match type (Friendly) → Host Game → lobby → straight to Team Select (host left, joiner right) → Controller Select (own side only). Skip Match Select after the lobby.
+- [x] New flow (user, 2026-12-04, done): Multiplayer → choose match type (Friendly) → Host Game → lobby → straight to Team Select (host left, joiner right) → Controller Select (own side only). Skip Match Select after the lobby.
 
 ## Controllers (user, 2026-12-04)
 - [ ] Modern controllers: Xbox (XInput) and PlayStation (DualShock 4 / DualSense) work out of the box, with a sensible default button layout. The game reads joysticks via winmm (`joyGetNumDevs`, `joyGetDevCapsA`, `joyGetPosEx`): feed XInput / PlayStation (HID) pads through those
-- [ ] **Shared cursor** (original note): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
-- [ ] Not seen in the LAN test (test clicks were window messages, cursor sync was not checked) – add a check to `mod/test/lan2.ps1`
+- [x] **Shared cursor** (original note, solved by step 1 + lobby + Team Select): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
+- [x] Cursor checks done with lan2.ps1 + screenshots (2026-12-04)
 
 ## Loose ends
 - [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
