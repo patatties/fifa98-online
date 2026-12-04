@@ -111,6 +111,16 @@ typedef struct {                // header in front of every IPX packet on the wi
 
 enum { MODE_NONE, MODE_LAN, MODE_STEAM };
 int g_mode = MODE_NONE;             // set by the transport's open thunk
+int g_public = 1;                   // host a public Steam lobby (else friends only); set by the open thunk
+#define STR2(x) #x
+#define STR(x) STR2(x)
+#ifdef FIFA98_VERSION_RAW
+#define FIFA98_VERSION STR(FIFA98_VERSION_RAW)   // mod/VERSION (build.ps1)
+#else
+#define FIFA98_VERSION "0.0.0"
+#endif
+#define LOBBY_GAME "fifa98-online"          // Steam lobby key "game" of our lobbies
+static int open_count(void);
 
 typedef struct pkt {
     struct pkt *next;
@@ -306,7 +316,7 @@ _Static_assert(sizeof(NetIdentity) == 136, "SteamNetworkingIdentity size");
 _Static_assert(offsetof(NetMessage, peer) == 16, "SteamNetworkingMessage_t layout");
 _Static_assert(offsetof(FriendGameInfo, lobby) == 16, "FriendGameInfo_t layout");
 
-enum { CB_RICH_JOIN = 337, CB_LOBBY_JOIN = 333, CB_LOBBY_CREATED = 513, CB_CALL_DONE = 703,
+enum { CB_RICH_JOIN = 337, CB_LOBBY_JOIN = 333, CB_LOBBY_MATCH_LIST = 510, CB_LOBBY_CREATED = 513, CB_CALL_DONE = 703,
        CB_MSG_SESSION_REQUEST = 1251, CB_MSG_SESSION_FAILED = 1252 };
 #define ID_STEAMID 16                    // k_ESteamNetworkingIdentityType_SteamID
 #define SEND_FLAGS (1 | 32)              // unreliable, no Nagle, auto-restart broken session
@@ -314,10 +324,10 @@ enum { CB_RICH_JOIN = 337, CB_LOBBY_JOIN = 333, CB_LOBBY_CREATED = 513, CB_CALL_
 static struct {
     HMODULE dll; int ready; int32_t pipe; uint64_t me; uint32_t appid;
     void *user, *friends, *mm, *nm, *utils;
-    uint64_t lobby, lobby_call; int hosting;
+    uint64_t lobby, lobby_call, list_call; int hosting;
     uint64_t targets[32]; int ntargets;  // Steam IDs that receive broadcasts
     struct { uint8_t node[6]; uint64_t sid; } peers[MAX_PEERS]; int npeers;
-    DWORD last_frame, last_friends;
+    DWORD last_frame, last_friends, last_list;
     int (SAPI *InitFlat)(char *);
     int32_t (SAPI *GetHSteamPipe)(void);
     void (SAPI *MDInit)(void);
@@ -339,6 +349,11 @@ static struct {
     uint64_t (SAPI *CreateLobby)(void *, int, int);
     void (SAPI *LeaveLobby)(void *, uint64_t);
     bool (SAPI *SetLobbyData)(void *, uint64_t, const char *, const char *);
+    void (SAPI *AddStringFilter)(void *, const char *, const char *, int);
+    void (SAPI *AddDistanceFilter)(void *, int);
+    uint64_t (SAPI *RequestLobbyList)(void *);
+    uint64_t (SAPI *GetLobbyByIndex)(void *, int);
+    const char *(SAPI *GetLobbyData)(void *, uint64_t, const char *);
     void *(SAPI *NM)(void);
     int (SAPI *SendMessageToUser)(void *, const NetIdentity *, const void *, uint32_t, int, int);
     int (SAPI *ReceiveMessages)(void *, int, NetMessage **, int);
@@ -381,6 +396,10 @@ static int steam_init(void)
     SF(SetRichPresence, "SteamAPI_ISteamFriends_SetRichPresence") SF(ClearRichPresence, "SteamAPI_ISteamFriends_ClearRichPresence")
     SF(MM, "SteamAPI_SteamMatchmaking_v009") SF(CreateLobby, "SteamAPI_ISteamMatchmaking_CreateLobby")
     SF(LeaveLobby, "SteamAPI_ISteamMatchmaking_LeaveLobby") SF(SetLobbyData, "SteamAPI_ISteamMatchmaking_SetLobbyData")
+    SF(AddStringFilter, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter")
+    SF(AddDistanceFilter, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter")
+    SF(RequestLobbyList, "SteamAPI_ISteamMatchmaking_RequestLobbyList")
+    SF(GetLobbyByIndex, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex") SF(GetLobbyData, "SteamAPI_ISteamMatchmaking_GetLobbyData")
     SF(NM, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
     SF(SendMessageToUser, "SteamAPI_ISteamNetworkingMessages_SendMessageToUser")
     SF(ReceiveMessages, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel")
@@ -455,9 +474,9 @@ static void steam_host(int on)
     if (!st.ready || on == st.hosting) return;
     st.hosting = on;
     if (on) {
-        st.lobby_call = st.CreateLobby(st.mm, 1 /* friends only */, 8);
+        st.lobby_call = st.CreateLobby(st.mm, g_public ? 2 /* public */ : 1 /* friends only */, 8);
         st.SetRichPresence(st.friends, "status", "Hosting a FIFA 98 game");
-        logf("Steam: hosting, creating friends-only lobby");
+        logf("Steam: hosting, creating %s lobby", g_public ? "a public" : "a friends-only");
     } else {
         if (st.lobby) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
         st.ClearRichPresence(st.friends);
@@ -476,12 +495,29 @@ static void steam_callbacks(void)
                 uint8_t res[16]; bool failed = true;
                 if (st.MDCallResult(st.pipe, call, res, sizeof res, CB_LOBBY_CREATED, &failed) && !failed && *(int32_t *)res == 1) {
                     memcpy(&st.lobby, res + 8, 8);
-                    st.SetLobbyData(st.mm, st.lobby, "game", "fifa98");
+                    // what a public game list filters on and needs to reach the host
+                    char sid[24]; snprintf(sid, sizeof sid, "%llu", (unsigned long long)st.me);
+                    st.SetLobbyData(st.mm, st.lobby, "game", LOBBY_GAME);
+                    st.SetLobbyData(st.mm, st.lobby, "ver", FIFA98_VERSION);
+                    st.SetLobbyData(st.mm, st.lobby, "host", sid);
+                    st.SetLobbyData(st.mm, st.lobby, "name", (const char *)0x005E8F38);   // player name
                     char conn[64]; snprintf(conn, sizeof conn, "+connect_lobby %llu", (unsigned long long)st.lobby);
                     st.SetRichPresence(st.friends, "connect", conn);
-                    logf("Steam: lobby %llu ready, friends can see the game", (unsigned long long)st.lobby);
+                    logf("Steam: lobby %llu ready (%s)", (unsigned long long)st.lobby, g_public ? "public: everyone can find it" : "friends only");
                     if (!st.hosting) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
                 } else logf("Steam: creating the lobby failed");
+            } else if (call == st.list_call) {           // public games: their hosts get our "find games"
+                uint32_t count = 0; bool failed = true;
+                st.list_call = 0;
+                static int last_count = -1;
+                if (st.MDCallResult(st.pipe, call, &count, sizeof count, CB_LOBBY_MATCH_LIST, &failed) && !failed && (int)count != last_count)
+                    logf("Steam: %u public game(s) of this version", (unsigned)(last_count = (int)count));
+                if (!failed)
+                    for (uint32_t i = 0; i < count; i++) {
+                        uint64_t lobby = st.GetLobbyByIndex(st.mm, i);
+                        const char *host = st.GetLobbyData(st.mm, lobby, "host");
+                        if (host && *host) steam_add_target(strtoull(host, NULL, 10), "public game of");
+                    }
             }
         } else if (cb.id == CB_MSG_SESSION_REQUEST) {
             NetIdentity *id = (NetIdentity *)cb.param;
@@ -505,6 +541,14 @@ static void steam_poll(void)
     DWORD now = GetTickCount();
     if (now - st.last_frame >= 10) { st.last_frame = now; steam_callbacks(); }
     if (now - st.last_friends >= 2000) { st.last_friends = now; steam_scan_friends(); }
+    // looking for games (network open, not hosting): ask Steam for public games of this mod version
+    if (!st.hosting && !st.list_call && open_count() && now - st.last_list >= 5000) {
+        st.last_list = now;
+        st.AddStringFilter(st.mm, "game", LOBBY_GAME, 0 /* equal */);
+        st.AddStringFilter(st.mm, "ver", FIFA98_VERSION, 0);
+        st.AddDistanceFilter(st.mm, 3 /* worldwide */);
+        st.list_call = st.RequestLobbyList(st.mm);
+    }
     NetMessage *msgs[32];
     int n = st.ReceiveMessages(st.nm, 0, msgs, 32);
     for (int i = 0; i < n; i++) {
@@ -752,13 +796,25 @@ static int WSAAPI my_closesocket(SOCKET s)
 
 // ---------------------------------------------------------------- transports in the game menu
 
-static uint8_t g_desc_lan[IPX_DESC_SIZE];
+static uint8_t g_desc_lan[IPX_DESC_SIZE], g_desc_friends[IPX_DESC_SIZE];
 static const uint8_t GUID_LAN[16]   = { 0x46,0x39,0x38,0x4C,0x41,0x4E,0x00,0x01, 0x8A,0x1B,0x5E,0x00,0x46,0x49,0x46,0x41 };
+static const uint8_t GUID_FRIENDS[16] = { 0x46,0x39,0x38,0x46,0x52,0x4E,0x00,0x01, 0x8A,0x1B,0x5E,0x00,0x46,0x49,0x46,0x41 };
 
 // Game code calls these with Watcom register arguments; they only set the mode and jump on.
+// "Open to: Everyone" hosts a public Steam lobby, "Friends only" a friends-only one; finding and
+// joining games is the same for both (LAN, friends, public games).
 __attribute__((naked)) static void open_lan(void)
 {
     __asm__("movl $1, _g_mode\n\t"
+            "movl $1, _g_public\n\t"
+            "pushl $0x004B3A78\n\t"
+            "ret");
+}
+
+__attribute__((naked)) static void open_friends(void)
+{
+    __asm__("movl $1, _g_mode\n\t"
+            "movl $0, _g_public\n\t"
             "pushl $0x004B3A78\n\t"
             "ret");
 }
@@ -777,13 +833,17 @@ static void add_transport(uint8_t *desc, const char *name, const uint8_t *guid, 
     logf("transport %d: %s", n, name);
 }
 
+
 // Replaces "call 004B4180" (register IPX). Called once per network menu init.
 void register_transports(void)
 {
     EnterCriticalSection(&g_cs);
     if (!IPX_REGISTERED) {
         int steam = steam_init();
-        add_transport(g_desc_lan, steam ? "LAN + Steam" : "LAN", GUID_LAN, open_lan);
+        if (steam) {                           // the game's Network button switches between them
+            add_transport(g_desc_lan, "Everyone", GUID_LAN, open_lan);
+            add_transport(g_desc_friends, "Friends only", GUID_FRIENDS, open_friends);
+        } else add_transport(g_desc_lan, "LAN", GUID_LAN, open_lan);
         IPX_REGISTERED = 1;
     }
     LeaveCriticalSection(&g_cs);
@@ -949,8 +1009,43 @@ static void post_mouse(UINT msg, WPARAM wp, int x, int y)   // x/y in the game's
     PostMessageA(w, msg, wp, MAKELPARAM(x * r.right / 640, y * r.bottom / 480));
 }
 
+// ---- "Open to" button in the game browser
+// The game disables its protocol button (there used to be only IPX) and ignores clicks on it. With our
+// two transports ("Everyone", "Friends only") a click switches the chosen one (byte 555F28, read by
+// Host Game / Join Game) and updates the label with the game's own functions.
+#define NET_CHOICE        (*(volatile uint8_t *)0x00555F28)
+static uint32_t watcom_call(uint32_t fn, uint32_t eax, uint32_t edx)   // Watcom register call, result in eax
+{
+    uint32_t r;
+    __asm__ volatile("call *%3" : "=a"(r), "+d"(edx) : "a"(eax), "r"(fn) : "ecx", "ebx", "memory", "cc");
+    return r;
+}
+
+static void browser_frame(void)
+{
+    static int was_down;
+    static const void *enabled_on;                 // the browser screen we enabled the button on
+    if (REG_COUNT >= 2 && in_screen("mncon") && enabled_on != (const void *)CUR_SCREEN) {
+        enabled_on = (const void *)CUR_SCREEN;     // the game disabled it (one protocol): enable it again
+        uint32_t widget = watcom_call(0x00445F50, (uint32_t)(uintptr_t)CUR_SCREEN, 0x32332020 /* '  23' */);
+        if (widget) watcom_call(0x0044A250, widget, 0);
+    }
+    if (!in_screen("mncon")) enabled_on = NULL;
+    int down = MOUSE_BUTTONS & 1, mx = MOUSE_X, my = MOUSE_Y;
+    if (down && !was_down && REG_COUNT >= 2 && in_screen("mncon") && mx >= 385 && mx <= 535 && my >= 262 && my <= 294) {
+        NET_CHOICE = (uint8_t)((NET_CHOICE + 1) % REG_COUNT);
+        static char name[64];
+        uint32_t text = watcom_call(0x004375B0, NET_CHOICE, (uint32_t)(uintptr_t)name);
+        logf("browser: open to %s", (const char *)(uintptr_t)text);
+        // the label is drawn once when the screen opens: open the browser again (it reads 555F28)
+        watcom_call(0x0043F1A0, (uint32_t)(uintptr_t)"mncon", 0);
+    }
+    was_down = down;
+}
+
 static void flow_frame(void)                     // every menu frame (main thread)
 {
+    browser_frame();
     if (!g_click.screen[0]) return;
     char now[12]; cur_screen_name(now);
     if (strcmp(now, g_click.screen) || (g_click.net && !NET_GAME)) return;

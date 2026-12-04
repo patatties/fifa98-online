@@ -22,10 +22,12 @@ your friend finds it in the list and joins. No IPX tools, no port forwarding, no
 - **Your progress stays yours:** names, options and saves live in `Documents\My Games\FIFA 98`.
 
 **Multiplayer in the game itself**
-- **Main menu > Multiplayer** opens the game browser: games on your **LAN** and games of your **Steam friends**
-  show up in the same list, by themselves.
-- **Host Game:** choose the match type (a Friendly, for example), and your game is open. Your Steam friends see it
-  in their list, and you can invite them through the Steam overlay (Shift+Tab).
+- **Main menu > Multiplayer** opens the game browser: games on your **LAN**, games of your **Steam friends** and
+  **public games of everybody** who plays FIFA 98 Online show up in the same list, by themselves.
+- **Open to Everyone or Friends only:** the button in the game browser decides who can find the game you host:
+  every Steam player, or only your Steam friends.
+- **Host Game:** choose the match type (a Friendly, for example), and your game is open. Players see it in their
+  list, and you can invite friends through the Steam overlay (Shift+Tab).
 - **Over the internet without port forwarding**: Steam connects you through its relay servers.
 - **Lobby** with chat and the list of players; the host kicks if needed and starts the match.
 - **Everyone picks his own side:** the host chooses the team on the left, his friend the team on the right.
@@ -69,11 +71,11 @@ warning. Click **More info**, then **Run anyway**. Windows remembers this, so yo
 
 ## Playing
 
-**Hosting:** *Multiplayer > Host Game*, choose the match type, and you are in the lobby. Invite friends through the
+**Hosting:** *Multiplayer*, set **Open to** (Everyone or Friends only), click *Host Game*, choose the match type, and you are in the lobby. Invite friends through the
 Steam overlay (Shift+Tab) or wait until they join. Press the tick when everyone is in.
 
-**Joining:** *Multiplayer*, pick the game in the list and click **Join Game**. LAN games and games of Steam friends
-both appear there.
+**Joining:** *Multiplayer*, pick the game in the list and click **Join Game**. LAN games, games of Steam friends and
+public games all appear there.
 
 **In the menus of a match** the host leads (match options, starting); each player picks his own team in Team Select.
 
