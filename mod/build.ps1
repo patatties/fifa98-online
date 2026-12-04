@@ -62,7 +62,10 @@ $launcherExe = Join-Path $launcherDir 'build\FIFA98-launcher.exe'
 New-Item -ItemType Directory -Force (Split-Path $launcherExe) | Out-Null
 $ErrorActionPreference = 'Continue'
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
-& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') -lshell32 -lwinhttp 2>&1 | ForEach-Object { "$_" }
+$res = Join-Path $launcherDir 'build\launcher-res.o'     # icon (mod\launcher\fifa98.ico, made by make-icon.ps1)
+& (Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-windres.exe') -I $launcherDir (Join-Path $launcherDir 'launcher.rc') -o $res 2>&1 | ForEach-Object { "$_" }
+if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = 'Stop'; throw 'launcher resources failed' }
+& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $res -lshell32 -lwinhttp 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
 
