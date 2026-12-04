@@ -2,6 +2,8 @@
 /*
 !/.gitignore
 !/README.md
+!/LICENSE
+!/THIRD-PARTY-NOTICES.md
 !/goal.md
 !/steam_api.dll
 !/to-do.md

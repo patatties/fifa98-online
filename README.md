@@ -103,8 +103,8 @@ See [goal.md](goal.md) for the goals and [to-do.md](to-do.md) for all open work.
 
 ## For developers
 
-**This repo contains only our own code** (plus Valve's `steam_api.dll`). The game files of EA never go in here: the
-`.gitignore` whitelists our files, and the folder you build in is the game folder itself.
+**This repo contains our original mod code plus Valve's `steam_api.dll` and FIFA 98 branding in launcher assets.** The game files of EA never go in here: the
+`.gitignore` whitelists our files, and the folder you build in is the game folder itself. The original code is [MIT-licensed](LICENSE); Valve's DLL, game files and branding are **not** MIT. See [third-party notices](THIRD-PARTY-NOTICES.md) and keep their original license and copyright notices intact.
 
 ### Layout
 
