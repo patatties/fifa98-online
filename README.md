@@ -44,9 +44,8 @@ your friend finds it in the list and joins. No IPX tools, no port forwarding, no
 You need the PC version of *FIFA: Road to World Cup 98*, fully installed (the mod expects the English/European
 `fifartwc.exe` of 1,616,384 bytes).
 
-**Don't have the game?** We use the copy from
-[My Abandonware](https://www.myabandonware.com/download/pp5e-fifa-road-to-world-cup-98); install it, then continue
-below.
+**Don't have the game?** This works with the version from
+[My Abandonware](https://www.myabandonware.com/download/pp5e-fifa-road-to-world-cup-98).
 
 1. Download **FIFA98.exe** from the [Releases](https://github.com/patatties/fifa98-online/releases) page.
 2. Put it in your FIFA 98 folder, **next to `fifartwc.exe`**.
