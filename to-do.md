@@ -41,7 +41,7 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] One combined transport "LAN + Steam" ("LAN" when Steam is not available): broadcasts go to the LAN and to Steam targets, unicasts take the route the peer was learned on
 - [x] Steam backend (2026-12-03): steam_api.dll loaded at runtime (flat API, ManualDispatch), AppID 480 unless steam_appid.txt/SteamAppId; host binds SAP socket → friends-only lobby + rich presence; friends in a lobby of this app, invites ("Join game"/lobby invite) and known peers receive "find games"; traffic over `ISteamNetworkingMessages` (relay). Tested alone: init, lobby create/leave, LAN still fine. **Needs a 2nd Steam account/PC to test joining.**
 - [x] steam_api.dll in git (32-bit, from Generals Zero Hour) and inside FIFA98.exe
-- [ ] AppID 480 = "Spacewar": friends see that game; invites cannot start FIFA when it is not running
+- [x] AppID 480 ("Spacewar") stays: no own Steamworks app (user decision 2026-12-04). Friends see "Spacewar"; an invite cannot start FIFA when it is not running
 - [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
 - [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
 - [ ] With Steam: use the Steam name instead of a random star?
@@ -89,12 +89,12 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] New flow (user, 2026-12-04, done): Multiplayer → choose match type (Friendly) → Host Game → lobby → straight to Team Select (host left, joiner right) → Controller Select (own side only). Skip Match Select after the lobby.
 
 ## Controllers (user, 2026-12-04)
-- [ ] Modern controllers: Xbox (XInput) and PlayStation (DualShock 4 / DualSense) work out of the box, with a sensible default button layout. The game reads joysticks via winmm (`joyGetNumDevs`, `joyGetDevCapsA`, `joyGetPosEx`): feed XInput / PlayStation (HID) pads through those
+- [ ] (user checks his controllers 2026-12-05 first) Modern controllers: Xbox (XInput) and PlayStation (DualShock 4 / DualSense) work out of the box, with a sensible default button layout. The game reads joysticks via winmm (`joyGetNumDevs`, `joyGetDevCapsA`, `joyGetPosEx`): feed XInput / PlayStation (HID) pads through those
 - [x] **Shared cursor** (original note, solved by step 1 + lobby + Team Select): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
 - [x] Cursor checks done with lan2.ps1 + screenshots (2026-12-04)
 
 ## Loose ends
-- [ ] Game speed check: the old shim had `EmulateSlowCPU` (not reproduced; check the game doesn't run too fast)
+- [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)
 - [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
 
 
