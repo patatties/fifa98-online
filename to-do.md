@@ -57,6 +57,7 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] Modem/serial screens unreachable (old chooser "mnselect" skipped)
 - [x] Title graphic "modem/network" on these screens (`FEPACK/MODNET.ALL` → `mdntitl.fsh`, RefPack/BIGF; petool `bigf` lists it)
 - [x] Network button became **Open to: Everyone / Friends only** (two transports, public or friends-only Steam lobby); the browser also lists public games of everybody with the same mod version (Steam lobby list, keys game/ver/host/name) (2026-12-04)
+- [x] **2 players per game** (2026-12-04): Steam lobby max 2 members, lobby data `players` = n/2, lobby not joinable (not listed) when full; on the host a full game stops answering SAP find queries (invisible on LAN too) and refuses `EA add` joins of other PCs. Player count = 1 + bits in `5C4878` (mask of the other connected PCs, set at 00436C90, cleared at 00436CB0). Tested with 3 instances (`mod/test/lan3.ps1`): C sees an empty list while A and B are in the lobby
 - Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
 - [ ] Lobby: Steam invite from the lobby screen (now: Steam overlay Shift+Tab → invite, works because the host is in a lobby)
 - [x] Main menu "Match Select" → "Local Game"; player name editable in the game browser (field already existed; a typed name is kept)

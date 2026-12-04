@@ -195,11 +195,38 @@ static void sap_answer(const uint8_t *src_node, uint16_t src_sock, uint16_t dst_
     net_send(src_node, src_sock, SAP_SOCK_N, g_sap_ad, g_sap_len);
 }
 
+// ---- two players per game
+// A game is for two PCs. Once somebody joined, the host no longer answers "find games" (LAN or Steam),
+// so the game disappears from every list; a join request ('add') of any other PC is ignored (that
+// player gets the game's "Error establishing connection"). When the joiner leaves it is open again.
+#define MAX_PLAYERS 2
+static int g_hosting;                       // this PC hosts (its SAP socket is open)
+static uint8_t g_member[6]; static int g_has_member;
+static int net_players(void);
+
+
+// 1 = drop this packet (host side only)
+static int host_gate(const uint8_t *src, uint16_t dst_sock, const uint8_t *d, int len)
+{
+    if (!g_hosting) return 0;
+    int players = net_players();
+    int join = len >= 4 && d[0] == 0xEA && !memcmp(d + 1, "add", 3);
+    if (players < MAX_PLAYERS) {
+        if (players <= 1 && !join) g_has_member = 0;               // nobody (left) in the game
+        if (join && !g_has_member) { memcpy(g_member, src, 6); g_has_member = 1; }
+        return 0;
+    }
+    if (dst_sock == SAP_SOCK_N && len >= 2 && d[0] == 0 && d[1] == 1) return 1;   // full: invisible
+    if (join && (!g_has_member || memcmp(g_member, src, 6))) { logf("game full: join of %s refused", nodestr(src)); return 1; }
+    return 0;
+}
+
 static void deliver(const uint8_t *src_node, uint16_t src_sock, const uint8_t *dst_node, uint16_t dst_sock,
                     const uint8_t *data, int len)
 {
     if (memcmp(dst_node, g_node, 6) && memcmp(dst_node, BCAST, 6)) return;
     trace("RECV", src_node, src_sock, dst_node, dst_sock, data, len);
+    if (memcmp(src_node, g_node, 6) && host_gate(src_node, dst_sock, data, len)) return;
     sap_answer(src_node, src_sock, dst_sock, data, len);
     for (int i = 0; i < MAX_SOCKS; i++) {
         vsock_t *v = &g_socks[i];
@@ -357,6 +384,7 @@ static struct {
     const char *(SAPI *GetLobbyData)(void *, uint64_t, const char *);
     int (SAPI *NumLobbyMembers)(void *, uint64_t);
     int (SAPI *LobbyMemberLimit)(void *, uint64_t);
+    bool (SAPI *SetLobbyJoinable)(void *, uint64_t, bool);
     void *(SAPI *NM)(void);
     int (SAPI *SendMessageToUser)(void *, const NetIdentity *, const void *, uint32_t, int, int);
     int (SAPI *ReceiveMessages)(void *, int, NetMessage **, int);
@@ -404,6 +432,7 @@ static int steam_init(void)
     SF(RequestLobbyList, "SteamAPI_ISteamMatchmaking_RequestLobbyList")
     SF(GetLobbyByIndex, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex") SF(GetLobbyData, "SteamAPI_ISteamMatchmaking_GetLobbyData")
     SF(NumLobbyMembers, "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers") SF(LobbyMemberLimit, "SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit")
+    SF(SetLobbyJoinable, "SteamAPI_ISteamMatchmaking_SetLobbyJoinable")
     SF(NM, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
     SF(SendMessageToUser, "SteamAPI_ISteamNetworkingMessages_SendMessageToUser")
     SF(ReceiveMessages, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel")
@@ -478,7 +507,7 @@ static void steam_host(int on)
     if (!st.ready || on == st.hosting) return;
     st.hosting = on;
     if (on) {
-        st.lobby_call = st.CreateLobby(st.mm, g_public ? 2 /* public */ : 1 /* friends only */, 8);
+        st.lobby_call = st.CreateLobby(st.mm, g_public ? 2 /* public */ : 1 /* friends only */, MAX_PLAYERS);
         st.SetRichPresence(st.friends, "status", "Hosting a FIFA 98 game");
         logf("Steam: hosting, creating %s lobby", g_public ? "a public" : "a friends-only");
     } else {
@@ -554,6 +583,18 @@ static void steam_poll(void)
     DWORD now = GetTickCount();
     if (now - st.last_frame >= 10) { st.last_frame = now; steam_callbacks(); }
     if (now - st.last_friends >= 2000) { st.last_friends = now; steam_scan_friends(); }
+    if (st.lobby) {                         // players in the lobby data; a full game leaves the public list
+        static int shown = -1; static uint64_t for_lobby;
+        if (for_lobby != st.lobby) { for_lobby = st.lobby; shown = -1; }
+        int n = net_players() < 1 ? 1 : net_players();
+        if (n != shown) {
+            shown = n;
+            char v[8]; snprintf(v, sizeof v, "%d/%d", n, MAX_PLAYERS);
+            st.SetLobbyData(st.mm, st.lobby, "players", v);
+            st.SetLobbyJoinable(st.mm, st.lobby, n < MAX_PLAYERS);
+            logf("Steam: lobby %s%s", v, n >= MAX_PLAYERS ? " (full, not listed)" : "");
+        }
+    }
     // looking for games (network open, not hosting): ask Steam for public games of this mod version
     if (!st.hosting && !st.list_call && open_count() && now - st.last_list >= 5000) {
         st.last_list = now;
@@ -671,7 +712,7 @@ static int WSAAPI my_bind(SOCKET s, const struct sockaddr *name, int namelen)
         }
         for (int i = 0; i < MAX_SOCKS; i++)
             if (g_socks[i].used && &g_socks[i] != v && g_socks[i].port == port) { r = fail(WSAEADDRINUSE); break; }
-        if (!r) { v->port = port; if (port == SAP_SOCK_N) steam_host(1); }   // the host binds the SAP socket
+        if (!r) { v->port = port; if (port == SAP_SOCK_N) { g_hosting = 1; g_has_member = 0; steam_host(1); } }   // the host binds the SAP socket
         logf("bind(%08X, socket %04X) = %d", (unsigned)s, ntohs(port), r);
     }
     LeaveCriticalSection(&g_cs);
@@ -798,7 +839,7 @@ static int WSAAPI my_closesocket(SOCKET s)
     if (!v) r = fail(WSAENOTSOCK);
     else {
         while (v->head) { pkt_t *p = v->head; v->head = p->next; free(p); }
-        if (v->port == SAP_SOCK_N) { g_sap_len = 0; steam_host(0); }   // host stopped advertising
+        if (v->port == SAP_SOCK_N) { g_sap_len = 0; g_hosting = 0; steam_host(0); }   // host stopped advertising
         logf("closesocket(%08X, socket %04X)  [from %p]", (unsigned)s, ntohs(v->port), __builtin_return_address(0));
         memset(v, 0, sizeof *v);
         if (!open_count()) set_cores(0);
@@ -926,8 +967,8 @@ static int in_screen(const char *name)
 static int net_players(void)
 {
     if (!NET_GAME) return 1;
-    if (*(volatile int *)0x005C4838 == 3) return __builtin_popcount(*(volatile uint16_t *)0x005C487C & 0xFF);
-    return 2;
+    // 5C4878: bit per other connected PC (set at 00436C90, cleared at 00436CB0); this PC is not in it
+    return 1 + __builtin_popcount(*(volatile uint16_t *)0x005C4878 & 0xFF);
 }
 
 static int right_side(uint32_t v) { return REC_X(v) >= 320 && REC_Y(v) < 370; }   // above the bottom buttons

@@ -29,6 +29,7 @@ your friend finds it in the list and joins. No IPX tools, no port forwarding, no
 - **Host Game:** choose the match type (a Friendly, for example), and your game is open. Players see it in their
   list, and you can invite friends through the Steam overlay (Shift+Tab).
 - **Over the internet without port forwarding**: Steam connects you through its relay servers.
+- **Two players per game**, one on each side. A full game disappears from the list until a seat is free again.
 - **Lobby** with chat and the list of players; the host kicks if needed and starts the match.
 - **Everyone picks his own side:** the host chooses the team on the left, his friend the team on the right.
 - **One cursor per player.** In the original every PC showed the host's mouse moving around; now you only see your
@@ -72,7 +73,7 @@ warning. Click **More info**, then **Run anyway**. Windows remembers this, so yo
 ## Playing
 
 **Hosting:** *Multiplayer*, set **Open to** (Everyone or Friends only), click *Host Game*, choose the match type, and you are in the lobby. Invite friends through the
-Steam overlay (Shift+Tab) or wait until they join. Press the tick when everyone is in.
+Steam overlay (Shift+Tab) or wait until they join. Press the tick when your opponent is in.
 
 **Joining:** *Multiplayer*, pick the game in the list and click **Join Game**. LAN games, games of Steam friends and
 public games all appear there.

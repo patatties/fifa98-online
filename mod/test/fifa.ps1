@@ -67,8 +67,9 @@ function Set-Placement {
   $w = $r.R - $r.L; $i = if ($env:FIFA_IDX) { [int]$env:FIFA_IDX } else { 0 }
   # left half of the primary screen: instance 0 in the top half, instance 1 in the bottom half,
   # both left-aligned against the left edge of the screen (VS Code lives on the right half)
-  $x = $wa.X
-  $y = $wa.Y + $i * [int]($wa.Height / 2)
+  # a third or fourth instance goes in a second column next to them
+  $x = $wa.X + [Math]::Floor($i / 2) * $w
+  $y = $wa.Y + ($i % 2) * [int]($wa.Height / 2)
   [W]::SetWindowPos($h, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004 -bor 0x0010) | Out-Null
 }
 function New-LParam([int]$x, [int]$y) { [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF)) }
