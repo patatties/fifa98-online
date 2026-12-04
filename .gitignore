@@ -1,7 +1,8 @@
-# Whitelist: only our own work goes into git, never the EA game files.
+﻿# Whitelist: only our own work goes into git, never the EA game files.
 /*
 !/.gitignore
 !/README.md
+!/CLAUDE.md
 !/LICENSE
 !/THIRD-PARTY-NOTICES.md
 !/goal.md
