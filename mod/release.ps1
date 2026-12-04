@@ -22,3 +22,5 @@ if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) } elseif ($Notes) { $
 & gh @ghArgs
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 Write-Host "released $tag"
+# the full version (whole game in one exe) goes to the PRIVATE repo patatties/full-games
+& (Join-Path $PSScriptRoot 'release-full.ps1') -NoBuild
