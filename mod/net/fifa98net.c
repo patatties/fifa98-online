@@ -112,6 +112,7 @@ typedef struct {                // header in front of every IPX packet on the wi
 enum { MODE_NONE, MODE_LAN, MODE_STEAM };
 int g_mode = MODE_NONE;             // set by the transport's open thunk
 int g_public = 1;                   // host a public Steam lobby (else friends only); set by the open thunk
+static char g_match_type[32] = "Friendly";   // match type the host chose (Steam lobby data "mode")
 #define STR2(x) #x
 #define STR(x) STR2(x)
 #ifdef FIFA98_VERSION_RAW
@@ -354,6 +355,8 @@ static struct {
     uint64_t (SAPI *RequestLobbyList)(void *);
     uint64_t (SAPI *GetLobbyByIndex)(void *, int);
     const char *(SAPI *GetLobbyData)(void *, uint64_t, const char *);
+    int (SAPI *NumLobbyMembers)(void *, uint64_t);
+    int (SAPI *LobbyMemberLimit)(void *, uint64_t);
     void *(SAPI *NM)(void);
     int (SAPI *SendMessageToUser)(void *, const NetIdentity *, const void *, uint32_t, int, int);
     int (SAPI *ReceiveMessages)(void *, int, NetMessage **, int);
@@ -400,6 +403,7 @@ static int steam_init(void)
     SF(AddDistanceFilter, "SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter")
     SF(RequestLobbyList, "SteamAPI_ISteamMatchmaking_RequestLobbyList")
     SF(GetLobbyByIndex, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex") SF(GetLobbyData, "SteamAPI_ISteamMatchmaking_GetLobbyData")
+    SF(NumLobbyMembers, "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers") SF(LobbyMemberLimit, "SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit")
     SF(NM, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
     SF(SendMessageToUser, "SteamAPI_ISteamNetworkingMessages_SendMessageToUser")
     SF(ReceiveMessages, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel")
@@ -501,6 +505,7 @@ static void steam_callbacks(void)
                     st.SetLobbyData(st.mm, st.lobby, "ver", FIFA98_VERSION);
                     st.SetLobbyData(st.mm, st.lobby, "host", sid);
                     st.SetLobbyData(st.mm, st.lobby, "name", (const char *)0x005E8F38);   // player name
+                    st.SetLobbyData(st.mm, st.lobby, "mode", g_match_type);
                     char conn[64]; snprintf(conn, sizeof conn, "+connect_lobby %llu", (unsigned long long)st.lobby);
                     st.SetRichPresence(st.friends, "connect", conn);
                     logf("Steam: lobby %llu ready (%s)", (unsigned long long)st.lobby, g_public ? "public: everyone can find it" : "friends only");
@@ -517,6 +522,14 @@ static void steam_callbacks(void)
                         uint64_t lobby = st.GetLobbyByIndex(st.mm, i);
                         const char *host = st.GetLobbyData(st.mm, lobby, "host");
                         if (host && *host) steam_add_target(strtoull(host, NULL, 10), "public game of");
+                        static uint64_t shown[32]; int k = 0;
+                        while (k < 32 && shown[k] && shown[k] != lobby) k++;
+                        if (k < 32 && !shown[k]) {             // log every public game once, with its details
+                            shown[k] = lobby;
+                            logf("Steam public game: %s | %s | version %s | %d/%d players | host %s%s",
+                                 st.GetLobbyData(st.mm, lobby, "name"), st.GetLobbyData(st.mm, lobby, "mode"), st.GetLobbyData(st.mm, lobby, "ver"),
+                                 st.NumLobbyMembers(st.mm, lobby), st.LobbyMemberLimit(st.mm, lobby), host, strtoull(host, NULL, 10) == st.me ? " (that is me)" : "");
+                        }
                     }
             }
         } else if (cb.id == CB_MSG_SESSION_REQUEST) {
@@ -1097,6 +1110,7 @@ const char *goto_decide(const char *target)
     if (g_flow == FLOW_CHOOSING && !strcmp(now, "matchsel")) {
         if (!_stricmp(target, "mainmenu")) { g_flow = FLOW_IDLE; return SCREEN_MNCON; }   // back: to the browser
         g_flow = FLOW_CHOSEN; g_flow_x = MOUSE_X; g_flow_y = MOUSE_Y;
+        snprintf(g_match_type, sizeof g_match_type, "%s", !_stricmp(target, "fteamsel") ? "Friendly" : !_strnicmp(target, "wc", 2) || !_stricmp(target, "worldcup") ? "Road to World Cup" : !_strnicmp(target, "l", 1) ? "League" : !_stricmp(target, "training") ? "Training" : !_strnicmp(target, "pen", 3) ? "Penalty Shootout" : target);
         logf("flow: match type chosen (%s), now hosting", target);
         plan_click("mncon", 448, 326, 0);                 // Host Game, the real one
         return SCREEN_MNCON;
