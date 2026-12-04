@@ -123,6 +123,15 @@
 683 ITA Espellere questo giocatore?
 683 SWE Sparka den här spelaren?
 
+# old modem text "Dial" (unreachable now): label of the lobby button while the host is alone (Steam invite)
+656 ENG Invite Friend
+656 DUT Vriend uitnodigen
+656 GER Freund einladen
+656 FRE Inviter un ami
+656 SPA Invitar a un amigo
+656 ITA Invita un amico
+656 SWE Bjud in vän
+
 # Main menu "Match Select" -> "Local Game" (next to "Multiplayer")
 1023 ENG Local Game
 1024 ENG Local Game

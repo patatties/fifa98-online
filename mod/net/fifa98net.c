@@ -14,6 +14,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
+#include <shlwapi.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -394,6 +395,8 @@ static struct {
     uint32_t (SAPI *GetAppID)(void *);
     void *(SAPI *NU)(void);
     void (SAPI *InitRelay)(void *);
+    void (SAPI *InviteDialog)(void *, uint64_t);
+    bool (SAPI *OverlayEnabled)(void *);
 } st;
 
 static NetIdentity steam_identity(uint64_t sid)
@@ -440,6 +443,7 @@ static int steam_init(void)
     SF(Release, "SteamAPI_SteamNetworkingMessage_t_Release")
     SF(Utils, "SteamAPI_SteamUtils_v010") SF(GetAppID, "SteamAPI_ISteamUtils_GetAppID")
     SF(NU, "SteamAPI_SteamNetworkingUtils_SteamAPI_v004") SF(InitRelay, "SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess")
+    SF(InviteDialog, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog") SF(OverlayEnabled, "SteamAPI_ISteamUtils_IsOverlayEnabled")
 #undef SF
     char appid[16]; char txt[MAX_PATH]; game_path(txt, sizeof txt, "steam_appid.txt");
     if (!GetEnvironmentVariableA("SteamAppId", appid, sizeof appid) && GetFileAttributesA(txt) == INVALID_FILE_ATTRIBUTES)
@@ -888,13 +892,17 @@ static void add_transport(uint8_t *desc, const char *name, const uint8_t *guid, 
 }
 
 
+void use_steam_name(void);
+static int steam_start(void);
+
 // Replaces "call 004B4180" (register IPX). Called once per network menu init.
 void register_transports(void)
 {
     EnterCriticalSection(&g_cs);
     if (!IPX_REGISTERED) {
-        int steam = steam_init();
+        int steam = steam_start();
         if (steam) {                           // the game's Network button switches between them
+            use_steam_name();
             add_transport(g_desc_lan, "Everyone", GUID_LAN, open_lan);
             add_transport(g_desc_friends, "Friends only", GUID_FRIENDS, open_friends);
         } else add_transport(g_desc_lan, "LAN", GUID_LAN, open_lan);
@@ -1097,9 +1105,85 @@ static void browser_frame(void)
     was_down = down;
 }
 
+// ---- lobby: "Invite Friend" (Steam)
+// While the host waits alone in the lobby, the Kick Player button (id '   7', disabled then) becomes
+// "Invite Friend" and opens the Steam overlay invite dialog for our lobby. As soon as a player has
+// joined it is Kick Player again. The label is text 656 (an old modem text, see text.patch), drawn
+// from the button's own text buffer (+72; empty = its normal text). The click goes through the
+// game's own handler (00456290, all input devices), where we take over the call at 004562C0.
+#define KICK_ID        0x37202020             // '   7'
+#define TEXT_INVITE    656
+#define BTN_TEXT(w)    ((char *)(w) + 0x72)   // 0x42 bytes, until +B4
+#define GAME_TEXT(i)   ((*(const char *const **)0x00558F48)[i])
+#define KICK_CLICK_CALL 0x004562C0            // call 00436C40, then: kick unless it is this PC
+#define KICK_DISABLE_CALL 0x004563B3          // 00456390 (kick button state): call 0044A250 (disable)
+#define W_FLAGS(w)     (*(volatile uint8_t *)((char *)(w) + 0x18))   // 0x80 disabled, 0x01 redraw
+static int g_invite_shown;                    // the lobby's kick button shows "Invite Friend"
+
+int invite_wanted(void)
+{
+    return st.ready && st.hosting && st.lobby && in_lobby() && net_players() == 1;
+}
+
+static void lobby_invite_frame(void)
+{
+    static const void *screen;
+    if (screen != (const void *)CUR_SCREEN) { screen = (const void *)CUR_SCREEN; g_invite_shown = 0; }   // new screen, new widgets
+    int want = invite_wanted();
+    if (want == g_invite_shown) return;
+    void *w = (void *)(uintptr_t)watcom_call(0x00445F50, (uint32_t)(uintptr_t)CUR_SCREEN, KICK_ID);
+    if (!w) return;
+    if (want) snprintf(BTN_TEXT(w), 0x42, "%s", GAME_TEXT(TEXT_INVITE));
+    else BTN_TEXT(w)[0] = 0;
+    W_FLAGS(w) |= 1;
+    watcom_call(0x00456390, (uint32_t)(uintptr_t)CUR_SCREEN, 0);   // the game sets enabled/disabled (our hook below)
+    g_invite_shown = want;
+    logf("lobby: %s button", want ? "Invite Friend" : "Kick Player");
+}
+
+int kick_click(void)                          // 1 = handled here (invite), the game skips the kick
+{
+    if (!g_invite_shown || !invite_wanted()) return 0;
+    logf("lobby: opening the Steam invite dialog (overlay %s)", st.OverlayEnabled(st.utils) ? "on" : "OFF");
+    st.InviteDialog(st.friends, st.lobby);
+    return 1;
+}
+
+// the game disables the kick button (fewer than 2 players or nobody chosen): enabled while it invites
+__attribute__((naked)) static void kick_disable_thunk(void)   // eax = ecx = button, edx = 1
+{
+    __asm__("pushal\n\t"
+            "call _invite_wanted\n\t"
+            "movl %eax, 28(%esp)\n\t"
+            "popal\n\t"
+            "testl %eax, %eax\n\t"
+            "movl %ecx, %eax\n\t"
+            "jz 1f\n\t"
+            "xorl %edx, %edx\n"
+            "1:\n\t"
+            "movl $0x0044A250, %ecx\n\t"         // ecx is restored by the caller (pop ecx)
+            "jmp *%ecx");
+}
+__attribute__((naked)) static void kick_click_thunk(void)
+{
+    __asm__("pushal\n\t"
+            "call _kick_click\n\t"
+            "movl %eax, 28(%esp)\n\t"            // eax slot of pushal
+            "popal\n\t"
+            "testl %eax, %eax\n\t"
+            "jnz 1f\n\t"
+            "movl 0x005C4840, %eax\n\t"          // original 00436C40
+            "ret\n"
+            "1:\n\t"
+            "addl $4, %esp\n\t"                  // drop our return address,
+            "pushl $0x00456316\n\t"              // continue at the handler's end (pop ecx; ret)
+            "ret");
+}
+
 static void flow_frame(void)                     // every menu frame (main thread)
 {
     browser_frame();
+    lobby_invite_frame();
     if (!g_click.screen[0]) return;
     char now[12]; cur_screen_name(now);
     if (strcmp(now, g_click.screen) || (g_click.net && !NET_GAME)) return;
@@ -1253,9 +1337,25 @@ static void patch_call(uintptr_t at, void *to, uintptr_t expect_target)
 // controller the game puts the cursor back in the middle all the time; we only allow that while the
 // game window is the active window, so Alt+Tab frees the mouse.
 #define IAT_SETWINDOWSHOOKEXA   0x0053F40C
+#define IAT_REGISTERCLASSA      0x0053F3EC
 #define IAT_UNHOOKWINDOWSHOOKEX 0x0053F420
 #define IAT_SETCURSORPOS        0x0053F3F8
 #define FAKE_HOOK               ((HHOOK)(uintptr_t)0x7D000001)
+
+// Steam starts when the game registers its window class (main thread, before DirectDraw/Direct3D):
+// the Steam overlay (invites, Shift+Tab) only works when it is loaded before the game draws.
+static int steam_start(void)
+{
+    static int tried;
+    if (!tried) { tried = 1; steam_init(); }
+    return st.ready;
+}
+
+static ATOM WINAPI my_RegisterClassA(const WNDCLASSA *wc)
+{
+    steam_start();
+    return RegisterClassA(wc);
+}
 
 static HHOOK WINAPI my_SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE mod, DWORD thread)
 {
@@ -1265,12 +1365,120 @@ static HHOOK WINAPI my_SetWindowsHookExA(int id, HOOKPROC proc, HINSTANCE mod, D
 
 static BOOL WINAPI my_UnhookWindowsHookEx(HHOOK h) { return h == FAKE_HOOK ? TRUE : UnhookWindowsHookEx(h); }
 
-static BOOL WINAPI my_SetCursorPos(int x, int y)
+static int game_active(void)
 {
     HWND fg = GetForegroundWindow(); DWORD pid = 0;
     if (fg) GetWindowThreadProcessId(fg, &pid);
-    if (pid != GetCurrentProcessId()) return TRUE;   // game not active: leave the mouse alone
+    return pid == GetCurrentProcessId();
+}
+
+static BOOL WINAPI my_SetCursorPos(int x, int y)
+{
+    if (!game_active()) return TRUE;                 // game not active: leave the mouse alone
     return SetCursorPos(x, y);
+}
+
+// ---- quiet test window (FIFA98_QUIET=1, set by mod/test/fifa.ps1)
+// Test instances run next to the person working at this PC: the window opens as a 640x480 window
+// right away (at FIFA98_POS "x,y"), is never activated or brought to the front by the game or by
+// dgVoodoo, and the game sees no keyboard state unless its window really is the active one.
+// Test input arrives as window messages.
+
+static HWND WINAPI q_CreateWindowExA(DWORD ex, LPCSTR cls, LPCSTR name, DWORD style, int x, int y, int w, int h, HWND parent, HMENU menu, HINSTANCE inst, LPVOID param)
+{
+    if (!parent) {
+        char pos[32]; int px = 0, py = 0;
+        if (GetEnvironmentVariableA("FIFA98_POS", pos, sizeof pos)) sscanf(pos, "%d,%d", &px, &py);
+        RECT r = { 0, 0, 640, 480 };
+        style = (style & ~(WS_POPUP | WS_MAXIMIZE)) | WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        ex = (ex & ~WS_EX_TOPMOST) | WS_EX_NOACTIVATE;
+        AdjustWindowRectEx(&r, style, FALSE, ex);
+        x = px; y = py; w = r.right - r.left; h = r.bottom - r.top;
+        logf("quiet test window at %d,%d", x, y);
+    }
+    return CreateWindowExA(ex, cls, name, style, x, y, w, h, parent, menu, inst, param);
+}
+static BOOL WINAPI q_ShowWindow(HWND h, int cmd)
+{
+    if (cmd == SW_HIDE || cmd == SW_MINIMIZE || cmd == SW_SHOWMINNOACTIVE) return ShowWindow(h, cmd);
+    return ShowWindow(h, SW_SHOWNOACTIVATE);
+}
+static BOOL WINAPI q_SetForegroundWindow(HWND h) { (void)h; return TRUE; }
+static HWND WINAPI q_SetActiveWindow(HWND h) { (void)h; return NULL; }
+static HWND WINAPI q_SetFocus(HWND h) { (void)h; return NULL; }
+static BOOL WINAPI q_BringWindowToTop(HWND h) { (void)h; return TRUE; }
+static BOOL WINAPI q_SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
+{
+    f |= SWP_NOACTIVATE;
+    if (after == HWND_TOPMOST || after == HWND_TOP) f |= SWP_NOZORDER;
+    if (!GetParent(h)) f |= SWP_NOMOVE | SWP_NOSIZE;       // stays where the test put it, 640x480
+    return SetWindowPos(h, after, x, y, cx, cy, f);
+}
+static LONG WINAPI q_SetWindowLongA(HWND h, int i, LONG v)
+{
+    if (i == GWL_STYLE && !GetParent(h)) return GetWindowLongA(h, i);   // no switch to a fullscreen popup
+    if (i == GWL_EXSTYLE) v = (v & ~WS_EX_TOPMOST) | WS_EX_NOACTIVATE;
+    return SetWindowLongA(h, i, v);
+}
+static BOOL WINAPI q_ClipCursor(const RECT *r) { (void)r; return TRUE; }
+static HWND WINAPI q_SetCapture(HWND h) { (void)h; return NULL; }
+static SHORT WINAPI q_GetAsyncKeyState(int vk) { return game_active() ? GetAsyncKeyState(vk) : 0; }
+static void WINAPI q_keybd_event(BYTE vk, BYTE sc, DWORD f, ULONG_PTR x) { (void)vk; (void)sc; (void)f; (void)x; }
+
+// replaces imports of user32 functions by name in one module (the game, dgVoodoo's DLLs)
+static void quiet_module(HMODULE m)
+{
+    static const struct { const char *name; void *fn; } H[] = {
+        { "CreateWindowExA", q_CreateWindowExA }, { "ShowWindow", q_ShowWindow },
+        { "SetForegroundWindow", q_SetForegroundWindow }, { "SetActiveWindow", q_SetActiveWindow },
+        { "SetFocus", q_SetFocus }, { "BringWindowToTop", q_BringWindowToTop }, { "SetWindowPos", q_SetWindowPos },
+        { "SetWindowLongA", q_SetWindowLongA }, { "ClipCursor", q_ClipCursor }, { "SetCapture", q_SetCapture },
+        { "GetAsyncKeyState", q_GetAsyncKeyState }, { "keybd_event", q_keybd_event },
+    };
+    uint8_t *b = (uint8_t *)m;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return;
+    for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(b + dir.VirtualAddress); d->Name; d++) {
+        if (_stricmp((char *)b + d->Name, "user32.dll") || !d->OriginalFirstThunk) continue;
+        IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA *)(b + d->OriginalFirstThunk), *iat = (IMAGE_THUNK_DATA *)(b + d->FirstThunk);
+        for (; names->u1.AddressOfData; names++, iat++) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            const char *fn = (const char *)((IMAGE_IMPORT_BY_NAME *)(b + names->u1.AddressOfData))->Name;
+            for (size_t i = 0; i < sizeof H / sizeof H[0]; i++)
+                if (!strcmp(fn, H[i].name)) { void *p = H[i].fn; patch_bytes((uintptr_t)&iat->u1.Function, &p, 4); }
+        }
+    }
+}
+
+static void quiet_dll(const char *name) { HMODULE m = GetModuleHandleA(name); if (m) quiet_module(m); }
+
+static HMODULE WINAPI q_LoadLibraryA(LPCSTR name)
+{
+    HMODULE m = LoadLibraryA(name);
+    if (m && name && (StrStrIA(name, "glide") || StrStrIA(name, "ddraw") || StrStrIA(name, "d3dimm"))) quiet_module(m);
+    return m;
+}
+
+static void quiet_install(void)
+{
+    char q[4];
+    if (!GetEnvironmentVariableA("FIFA98_QUIET", q, sizeof q) || q[0] != '1') return;
+    quiet_module(GetModuleHandleA(NULL));
+    quiet_dll("ddraw.dll"); quiet_dll("d3dimm.dll"); quiet_dll("glide.dll"); quiet_dll("glide2x.dll"); quiet_dll("glide3x.dll");
+    // the game loads Glide later itself: catch it
+    HMODULE self = GetModuleHandleA(NULL); uint8_t *b = (uint8_t *)self;
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(b + dir.VirtualAddress); dir.VirtualAddress && d->Name; d++) {
+        if (_stricmp((char *)b + d->Name, "kernel32.dll") || !d->OriginalFirstThunk) continue;
+        IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA *)(b + d->OriginalFirstThunk), *iat = (IMAGE_THUNK_DATA *)(b + d->FirstThunk);
+        for (; names->u1.AddressOfData; names++, iat++)
+            if (!IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal) && !strcmp((const char *)((IMAGE_IMPORT_BY_NAME *)(b + names->u1.AddressOfData))->Name, "LoadLibraryA")) {
+                void *p = q_LoadLibraryA; patch_bytes((uintptr_t)&iat->u1.Function, &p, 4);
+            }
+    }
+    logf("quiet test mode: no fullscreen, no focus, no keyboard/mouse capture");
 }
 
 static void install(void)
@@ -1293,11 +1501,14 @@ static void install(void)
     patch_iat(IAT_SELECT, (void *)my_select);
     patch_iat(IAT_CLOSESOCKET, (void *)my_closesocket);
     patch_iat(IAT_SETWINDOWSHOOKEXA, (void *)my_SetWindowsHookExA);
+    patch_iat(IAT_REGISTERCLASSA, (void *)my_RegisterClassA);
     patch_iat(IAT_UNHOOKWINDOWSHOOKEX, (void *)my_UnhookWindowsHookEx);
     patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
     patch_call(CALL_DRAW_CURSOR, (void *)draw_cursor_thunk, 0x004436A0);
     patch_call(CALL_DRAW_CURSOR2, (void *)draw_cursor2_thunk, 0x004436F0);
     patch_call(HOST_GAME_CALL, (void *)host_game_thunk, 0x0044AB60);
+    patch_call(KICK_CLICK_CALL, (void *)kick_click_thunk, 0x00436C40);
+    patch_call(KICK_DISABLE_CALL, (void *)kick_disable_thunk, 0x0044A250);
     {   // jmp goto_thunk at the start of the screen change function
         static const uint8_t expect[5] = { 0x53, 0x51, 0x52, 0x57, 0x55 };
         if (!memcmp((void *)GOTO_SCREEN, expect, 5)) {
@@ -1379,6 +1590,20 @@ static int same_or_numbered(const char *name, const char *base)
     return 1;
 }
 
+static char g_auto_name[NAME_SIZE];             // the name we chose (star or Steam name), not typed
+
+static void save_player_name(const char *name)   // USER\network.dat, read by the game
+{
+    char dat[MAX_PATH]; game_path(dat, sizeof dat, "USER\\network.dat");
+    uint8_t buf[NAME_SIZE + 8] = { 0 };
+    strncpy((char *)buf, name, NAME_SIZE - 1);
+    memcpy(buf + NAME_SIZE, "FCRC", 4);
+    uint32_t crc = name_crc(buf, NAME_SIZE);
+    memcpy(buf + NAME_SIZE + 4, &crc, 4);
+    FILE *f = fopen(dat, "wb");
+    if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); }
+}
+
 static void choose_player_name(void)
 {
     char dat[MAX_PATH], ini[MAX_PATH], gen[NAME_SIZE] = "";
@@ -1405,15 +1630,37 @@ static void choose_player_name(void)
     const char *pick = STARS[r % n];
     if (!strcmp(pick, gen)) pick = STARS[(r + 1) % n];
 
-    memset(buf, 0, sizeof buf);
-    strncpy((char *)buf, pick, NAME_SIZE - 1);
-    memcpy(buf + NAME_SIZE, "FCRC", 4);
-    uint32_t crc = name_crc(buf, NAME_SIZE);
-    memcpy(buf + NAME_SIZE + 4, &crc, 4);
-    f = fopen(dat, "wb");
-    if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); }
+    save_player_name(pick);
+    snprintf(g_auto_name, sizeof g_auto_name, "%s", pick);
     WritePrivateProfileStringA("player", "generated_name", pick, ini);
     logf("player name \"%s\" (random star; was \"%s\")", pick, name);
+}
+
+// With Steam the player name is the Steam name instead of the random star (called once, when the
+// network menu opens and Steam is ready). A name the player typed is kept. The game font knows
+// Windows-1252 only: other characters are left out.
+#define PLAYER_NAME     ((char *)0x005E8F38)
+#define NAME_MAX_CHARS  20
+void use_steam_name(void)
+{
+    const char *u8 = st.PersonaName(st.friends);
+    if (!u8 || !*u8) return;
+    if (PLAYER_NAME[0] && strcmp(PLAYER_NAME, g_auto_name)) { logf("player name: typed name \"%s\" kept", PLAYER_NAME); return; }
+    WCHAR w[128]; char a[NAME_MAX_CHARS + 1]; int k = 0;
+    int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 128);
+    for (int i = 0; i < n - 1 && k < NAME_MAX_CHARS; i++) {
+        char c; BOOL bad = FALSE;
+        if (WideCharToMultiByte(1252, WC_NO_BEST_FIT_CHARS, &w[i], 1, &c, 1, NULL, &bad) == 1 && !bad && (unsigned char)c >= 32 && c != 127)
+            if (c != ' ' || (k && a[k - 1] != ' ')) a[k++] = c;
+    }
+    while (k && a[k - 1] == ' ') k--;
+    a[k] = 0;
+    if (!k) { logf("player name: Steam name \"%s\" has no usable characters, keeping \"%s\"", u8, PLAYER_NAME); return; }
+    memset(PLAYER_NAME, 0, NAME_SIZE);
+    memcpy(PLAYER_NAME, a, k);
+    save_player_name(a);
+    snprintf(g_auto_name, sizeof g_auto_name, "%s", a);
+    logf("player name \"%s\" (Steam name)", a);
 }
 
 #include "vfs.c"
@@ -1472,6 +1719,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         for (int i = 0; i < 6; i++) { seed = seed * 1103515245u + 12345u; g_node[i] = (uint8_t)(seed >> 16); }
         g_node[0] = (g_node[0] & 0xFE) | 0x02;   // locally administered, never all-FF
         install();
+        quiet_install();
         choose_player_name();
     }
     return TRUE;

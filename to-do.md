@@ -42,9 +42,9 @@ Do not commit EA game files (the `.gitignore` whitelists our own files only).
 - [x] Steam backend (2026-12-03): steam_api.dll loaded at runtime (flat API, ManualDispatch), AppID 480 unless steam_appid.txt/SteamAppId; host binds SAP socket → friends-only lobby + rich presence; friends in a lobby of this app, invites ("Join game"/lobby invite) and known peers receive "find games"; traffic over `ISteamNetworkingMessages` (relay). Tested alone: init, lobby create/leave, LAN still fine. **Needs a 2nd Steam account/PC to test joining.**
 - [x] steam_api.dll in git (32-bit, from Generals Zero Hour) and inside FIFA98.exe
 - [x] AppID 480 ("Spacewar") stays: no own Steamworks app (user decision 2026-12-04). Friends see "Spacewar"; an invite cannot start FIFA when it is not running
-- [ ] Remove ipxwrapper (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log) – no longer used by the game
+- [x] ipxwrapper removed (`wsock32.dll`, `ipxwrapper.dll`, `dpwsockx.dll`, `ipxconfig.exe`, `dplay-setup.exe`, ini/log; to the Recycle Bin 2026-12-04)
 - [x] Default player name = random 1998 star each start, unless the player typed a name (`USER/network.dat`, CRC16 table `55D0F0`, init FBEA; last generated name in `USER/fifa98net.ini`)
-- [ ] With Steam: use the Steam name instead of a random star?
+- [x] With Steam the player name is the Steam name (Windows-1252 characters only, max 20); a typed name is kept; without Steam a random star (2026-12-04)
 - [x] SAP agent in the DLL answers "find games" queries for the host at once (host SAP thread is slow)
 - [x] Two CPU cores while a network session is open (on one core the host stalls ~1 s and joins failed); 1 core otherwise for the intro videos. Watch for multi-core trouble in matches
 
@@ -59,7 +59,7 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] Network button became **Open to: Everyone / Friends only** (two transports, public or friends-only Steam lobby); the browser also lists public games of everybody with the same mod version (Steam lobby list, keys game/ver/host/name) (2026-12-04)
 - [x] **2 players per game** (2026-12-04): Steam lobby max 2 members, lobby data `players` = n/2, lobby not joinable (not listed) when full; on the host a full game stops answering SAP find queries (invisible on LAN too) and refuses `EA add` joins of other PCs. Player count = 1 + bits in `5C4878` (mask of the other connected PCs, set at 00436C90, cleared at 00436CB0). Tested with 3 instances (`mod/test/lan3.ps1`): C sees an empty list while A and B are in the lobby
 - Note: screens are hardcoded in the exe: handlers per screen name (e.g. mnselect `00455A10`, goto = `0043F1A0(name)`), graphics in `FEPACK/*.ALL`
-- [ ] Lobby: Steam invite from the lobby screen (now: Steam overlay Shift+Tab → invite, works because the host is in a lobby)
+- [x] Lobby: while the host is alone, the Kick Player button is **Invite Friend** (text 656, old modem "Dial") and opens the Steam overlay invite dialog; Kick Player again once someone joined. Hooks: kick click `004562C0`, kick disable `004563B3` (2026-12-04)
 - [x] Main menu "Match Select" → "Local Game"; player name editable in the game browser (field already existed; a typed name is kept)
 
 ### Test
@@ -76,7 +76,7 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] Tested: both builds start, menus, multiplayer screen, Steam init. Not yet: a full match from the single exe
 - [x] Public repo + first release **v0.1.0** (2026-12-04): https://github.com/patatties/fifa98-online/releases/tag/v0.1.0 (patch FIFA98.exe)
 - [x] Patch FIFA98.exe updates itself from the latest GitHub release at every start (tested 0.0.9 -> 0.1.0); `-noupdate`; `mod/release.ps1` publishes (raise `mod/VERSION` first)
-- [ ] Icon for FIFA98.exe (patch build must not embed EA's icon: draw our own)
+- [x] Icon for FIFA98.exe (FIFA 98 logo, v0.2.0)
 - [x] SmartScreen warning for unsigned exe: explained in the README
 
 ## Multiplayer input (feedback 2026-12-03)
@@ -96,7 +96,7 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 
 ## Loose ends
 - [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)
-- [ ] Clean up unused files: `dsound.dll.off`, `dsound.ini*` (IndirectSound), `Fifartwc_safe.exe` (unknown origin), `_backup_*` folders
+- [x] Unused files cleaned up (`dsound.dll.off`, `dsound.ini*`/`dsound.log`, `Fifartwc_safe.exe`, `_backup_*`; to the Recycle Bin 2026-12-04)
 
 
 

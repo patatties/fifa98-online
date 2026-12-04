@@ -1,5 +1,6 @@
 ﻿# Test helper: fifa.ps1 start | shot <name> | key <keys...> | click <x> <y> | vol <0..1> | stop
-# - start: windowed (dgVoodoo FullScreenMode=false; stop restores the original conf), app volume 5%
+# - start: windowed (dgVoodoo FullScreenMode=false; stop restores the original conf), app volume 5%;
+#   FIFA98_QUIET=1: the window never takes the focus, the mouse or the keyboard of the person at the PC
 # - input goes to the game window as window messages: the user's real mouse cursor is never moved
 param([string]$cmd, [Parameter(ValueFromRemainingArguments)]$rest)
 $game = 'F:\GAMES\FIFA 98'
@@ -102,6 +103,12 @@ switch ($cmd) {
   'start' {
     if (-not (Test-Path "$conf.fullscreen")) { Copy-Item $conf "$conf.fullscreen" }
     (Get-Content $conf) -replace '^(FullScreenMode\s*=\s*)true', '${1}false' | Set-Content $conf -Encoding ascii
+    # quiet test window (fifa98net.dll): windowed at its place right away, never takes focus/mouse/keyboard
+    Add-Type -AssemblyName System.Windows.Forms
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $n = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
+    $env:FIFA98_QUIET = '1'
+    $env:FIFA98_POS = "$($wa.X + [Math]::Floor($n / 2) * 660),$($wa.Y + ($n % 2) * [int]($wa.Height / 2))"
     Start-Process (Join-Path $game 'fifartwc.exe') -WorkingDirectory $game | Out-Null
     for ($k = 0; $k -lt 40 -and -not (Get-Process fifartwc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Skip ([int]$env:FIFA_IDX)); $k++) { Start-Sleep -Milliseconds 250 }
     if (Get-Process fifartwc | Select-Object -Skip 1) { $env:FIFA_IDX = 1 }; Set-Placement; 'started (volume is set by tomenu as soon as there is sound)'
