@@ -1,10 +1,19 @@
 ﻿# Test helper: fifa.ps1 start | shot <name> | key <keys...> | click <x> <y> | vol <0..1> | stop
-# - start: windowed (dgVoodoo FullScreenMode=false; stop restores the original conf), app volume 5%;
+# - start: runs dist\full\FIFA98.exe -window -noupdate (the real launcher + vfs path); the windowed
+#   dgVoodoo.conf only exists in the launcher's temporary run folder, so the game folder stays fullscreen.
+#   Saves, names and logs of tests go to %TEMP%\fifa98-test-saves (FIFA98_TEST_SAVES), not the player's.
+#   FIFA98_TEST_EXE=<path> tests another FIFA98.exe. App volume 10%.
 #   FIFA98_QUIET=1: the window never takes the focus, the mouse or the keyboard of the person at the PC
 # - input goes to the game window as window messages: the user's real mouse cursor is never moved
 param([string]$cmd, [Parameter(ValueFromRemainingArguments)]$rest)
 $game = 'F:\GAMES\FIFA 98'
 $conf = Join-Path $game 'dgVoodoo.conf'
+$exe = if ($env:FIFA98_TEST_EXE) { $env:FIFA98_TEST_EXE } else { Join-Path $game 'dist\full\FIFA98.exe' }
+$testSaves = Join-Path $env:TEMP 'fifa98-test-saves'
+function Restore-FullscreenConf {
+  # older versions of this script switched the game folder's dgVoodoo.conf to windowed; undo a leftover
+  if (Test-Path "$conf.fullscreen") { Move-Item -Force "$conf.fullscreen" $conf }
+}
 $shots = Join-Path $env:TEMP 'fifa98-shots'
 New-Item -ItemType Directory -Force $shots | Out-Null
 Add-Type -AssemblyName System.Drawing
@@ -101,16 +110,18 @@ function Send-GameClick([int]$x, [int]$y) {
 }
 switch ($cmd) {
   'start' {
-    if (-not (Test-Path "$conf.fullscreen")) { Copy-Item $conf "$conf.fullscreen" }
-    (Get-Content $conf) -replace '^(FullScreenMode\s*=\s*)true', '${1}false' | Set-Content $conf -Encoding ascii
+    Restore-FullscreenConf
+    if (-not (Test-Path $exe)) { throw "Missing $exe (run mod\build.ps1 first)" }
+    New-Item -ItemType Directory -Force (Join-Path $testSaves 'USER') | Out-Null
     # quiet test window (fifa98net.dll): windowed at its place right away, never takes focus/mouse/keyboard
     Add-Type -AssemblyName System.Windows.Forms
     $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $n = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
     $env:FIFA98_QUIET = '1'
+    $env:FIFA98_TEST_SAVES = $testSaves
     $env:FIFA98_POS = "$($wa.X + [Math]::Floor($n / 2) * 660),$($wa.Y + ($n % 2) * [int]($wa.Height / 2))"
-    Start-Process (Join-Path $game 'fifartwc.exe') -WorkingDirectory $game | Out-Null
-    for ($k = 0; $k -lt 40 -and -not (Get-Process fifartwc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Skip ([int]$env:FIFA_IDX)); $k++) { Start-Sleep -Milliseconds 250 }
+    Start-Process $exe -ArgumentList '-window', '-noupdate' -WorkingDirectory (Split-Path $exe) | Out-Null
+    for ($k = 0; $k -lt 80 -and -not (Get-Process fifartwc -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -Skip ([int]$env:FIFA_IDX)); $k++) { Start-Sleep -Milliseconds 250 }
     if (Get-Process fifartwc | Select-Object -Skip 1) { $env:FIFA_IDX = 1 }; Set-Placement; 'started (volume is set by tomenu as soon as there is sound)'
   }
   'place' { Set-Placement; 'placed' }
@@ -128,7 +139,7 @@ switch ($cmd) {
     # skip the EA logo and the trailer straight away (space, plus a click) until the main menu shows
     $sw = [Diagnostics.Stopwatch]::StartNew(); $volSet = $false
     while ($sw.Elapsed.TotalSeconds -lt 60) {
-      try { if (-not $volSet) { $volSet = [Vol]::Set([uint32](Get-Win).Id, 0.05) -gt 0 }; if (Test-MainMenu) { if (-not $volSet) { Set-GameVolume 0.05 | Out-Null }; return "main menu after $([int]$sw.Elapsed.TotalSeconds) s" }; Send-GameKey 0x20; Send-GameClick 320 240 } catch { }
+      try { if (-not $volSet) { $volSet = [Vol]::Set([uint32](Get-Win).Id, 0.10) -gt 0 }; if (Test-MainMenu) { if (-not $volSet) { Set-GameVolume 0.10 | Out-Null }; return "main menu after $([int]$sw.Elapsed.TotalSeconds) s" }; Send-GameKey 0x20; Send-GameClick 320 240 } catch { }
       Start-Sleep -Milliseconds 250
     }
     'main menu not reached'
@@ -178,9 +189,10 @@ switch ($cmd) {
     'clicked'
   }
   'stop' {
+    # the launcher (FIFA98.exe) removes its run folder once the game has gone
     Get-Process fifartwc -ErrorAction SilentlyContinue | Stop-Process -Force
-    if (Test-Path "$conf.fullscreen") { Move-Item -Force "$conf.fullscreen" $conf }
-    'stopped, fullscreen restored'
+    Restore-FullscreenConf
+    'stopped'
   }
 }
 

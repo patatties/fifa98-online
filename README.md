@@ -150,7 +150,8 @@ This builds everything and publishes `dist\patch\FIFA98.exe` as GitHub release `
 ### How the multiplayer works
 
 FIFA 98 has a transport registry for its network code; its menu lists the registered transports. The DLL registers
-one transport (*LAN + Steam*) that reuses the game's own IPX transport, and replaces the game's Winsock imports with a
+its own transports that reuse the game's own IPX transport (*Everyone* and *Friends only* when Steam runs, otherwise
+*LAN*; the game browser's *Open to* button switches between them), and replaces the game's Winsock imports with a
 virtual IPX network: IPX packets travel as UDP on the LAN and as Steam networking messages over the internet. Game
 discovery is the game's own Novell SAP protocol; a small SAP agent in the DLL answers for the host at once. The menus
 of a network game are lockstep: every PC runs them on the same shared input, so changes there are decided only from

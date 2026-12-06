@@ -268,6 +268,10 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     char docs[MAX_PATH];
     if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) != S_OK) die("Cannot find the Documents folder.");
     snprintf(g_saves, sizeof g_saves, "%s\\My Games\\FIFA 98", docs);
+    // test runs (mod/test/fifa.ps1) keep their saves, names and logs apart from the player's own
+    char test_saves[MAX_PATH];
+    DWORD tl = GetEnvironmentVariableA("FIFA98_TEST_SAVES", test_saves, sizeof test_saves);
+    if (tl && tl < sizeof test_saves) snprintf(g_saves, sizeof g_saves, "%s", test_saves);
     char probe[MAX_PATH]; snprintf(probe, sizeof probe, "%s\\x", g_saves); mkdirs(probe);
 
     if (g_ft.mode == PAK_PATCH) {          // only the release (patch build) updates itself

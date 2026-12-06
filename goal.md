@@ -4,7 +4,7 @@ What this project is for. Every change should serve one of these goals; `to-do.m
 
 ## Main goals
 
-1. **Runs on modern Windows from one portable folder.** Copy the folder, start `fifartwc.exe`, play.
+1. **Runs on modern Windows from one portable folder.** Put `FIFA98.exe` next to the original game, start it, play.
    No installer, no registry keys, no compatibility shims outside the folder.
 2. **Multiplayer inside the game's own menus.** LAN and Steam appear as choices in FIFA 98's
    original *Network Protocol* menu; hosting, finding and joining a game all happen through the

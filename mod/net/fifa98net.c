@@ -2,12 +2,13 @@
 //
 // Loaded by the entry stub in fifartwc.exe (see mod/patches/fifartwc.patch).
 // What it does, all at runtime inside the game process:
-//   1. Registers two network transports, "LAN" and "Steam", in the game's own transport
-//      registry, so they appear in the game's Network Protocol menu. Both reuse the game's
-//      IPX transport code (game discovery via SAP, game list, packet layer); they only differ
-//      in which virtual network the packets travel over.
-//   2. Replaces the game's Winsock imports with a virtual IPX network (AF_IPX datagram sockets).
-//      LAN: IPX packets wrapped in UDP, broadcasts as UDP broadcasts.
+//   1. Registers its own transports in the game's transport registry: "Everyone" and "Friends only"
+//      when Steam runs (public or friends-only Steam lobby), otherwise "LAN". They reuse the game's
+//      IPX transport code (game discovery via SAP, game list, packet layer).
+//   2. Replaces the game's Winsock imports with a virtual IPX network (AF_IPX datagram sockets):
+//      UDP on the LAN (broadcasts as UDP broadcasts) and Steam networking messages over the relay.
+//   3. Menu changes for network games (one cursor per player, lobby, team sides, host flow),
+//      player names, desktop friendliness, the quiet test window and the file layer (vfs.c).
 //
 // Addresses below are for fifartwc.exe 1,616,384 bytes (FIFA RTWC 98, Watcom build).
 

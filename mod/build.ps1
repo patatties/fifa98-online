@@ -79,7 +79,7 @@ function Rel($f) { $f.FullName.Substring($game.Length + 1) }
 # full build: every game file, the modded ones as they are now in the game folder
 $m = @()
 function Src($f) {
-    # a running test (mod/test/fifa.ps1) switches dgVoodoo.conf to windowed; the real one is kept aside
+    # older test scripts switched dgVoodoo.conf to windowed and kept the real one aside: use that one
     if ($f -eq 'dgVoodoo.conf' -and (Test-Path (Join-Path $game 'dgVoodoo.conf.fullscreen'))) { return Join-Path $game 'dgVoodoo.conf.fullscreen' }
     $b = Join-Path $out $f; if (Test-Path $b) { $b } else { Join-Path $game $f }
 }

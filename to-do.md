@@ -94,6 +94,12 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] **Shared cursor** (original note, solved by step 1 + lobby + Team Select): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
 - [x] Cursor checks done with lan2.ps1 + screenshots (2026-12-04)
 
+## Tests
+- [x] Test windows run `dist\full\FIFA98.exe -window -noupdate` (launcher + vfs path); the game folder's `dgVoodoo.conf`
+      is never switched to windowed any more, so an aborted test cannot leave a normal start in a window (a leftover
+      `dgVoodoo.conf.fullscreen` from older scripts is restored at start/stop). Test saves/logs in `%TEMP%\fifa98-test-saves`
+      (`FIFA98_TEST_SAVES`); volume 10% (2026-12-06)
+
 ## Loose ends
 - [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)
 - [x] Unused files cleaned up (`dsound.dll.off`, `dsound.ini*`/`dsound.log`, `Fifartwc_safe.exe`, `_backup_*`; to the Recycle Bin 2026-12-04)
