@@ -12,6 +12,9 @@ Read [goal.md](goal.md) and [to-do.md](to-do.md), then continue with the first o
 
 ## Working rules (agreed with the user)
 
+- **Work folder on the user's PCs:** all Claude work for this project lives in `OneDrive\gamesdev\fifa98-online-claude`
+  (`C:\Users\patatties\OneDrive\...` on the Gaming-PC). Clones, notes, logs and scratch go there, never loose in OneDrive.
+
 - **to-do.md is the single list of open work.** Add every new problem or wish; mark finished items; update it in the same commit as the work.
 - **Commit and push** after each piece of work.
 - **After every change, rebuild both deliverables** with `mod\build.ps1`: `dist\full\FIFA98.exe` and `dist\patch\FIFA98.exe`. The user tests with them.
