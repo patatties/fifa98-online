@@ -1,5 +1,6 @@
 # Command line options of FIFA98.exe (tracker issue: TwoFly), on this PC:
 #  1. --update-only on dist\patch and dist\full: exit code, no game process, version.txt, logs\update.log
+#     (the update itself against a fake GitHub: mod\test\update-test.ps1)
 #  2. -host / -join: A (top) hosts by itself, B (below) joins by itself; nothing is clicked by this script.
 #     The game gets the options as FIFA98_HOST / FIFA98_JOIN / FIFA98_NAME (what FIFA98.exe passes on).
 # Pass: B's log says "auto: in the lobby" within 90 s. Screenshots in %TEMP%\fifa98-shots.
@@ -17,7 +18,7 @@ foreach ($kind in 'patch', 'full') {
     $before = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
     $p = Start-Process $exe -ArgumentList '--update-only' -PassThru -Wait
     $after = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
-    $want = if ($kind -eq 'full') { 2 } else { 0 }
+    $want = 0   # both builds update themselves (exit 2 only when updates are off)
     $line = (Get-Content (Join-Path $logs 'update.log') -Tail 1)
     $ok = $p.ExitCode -eq $want -and $after -eq $before
     if (-not $ok) { $fail++ }

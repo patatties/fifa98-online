@@ -10,8 +10,8 @@
 // Command line (for players and for launchers such as TwoFly; see README "Command line"):
 //   -window                 play in a window
 //   -noupdate               no update check at this start
-//   --update-only           update (patch build), then exit: 0 up to date/updated, 1 failed, 2 updates off
-//   -host lan|steam         straight to a hosted game's lobby (-who all|friends: who may join over Steam)
+//   --update-only           update, then exit: 0 up to date/updated, 1 failed, 2 updates off
+//   -host lan|steam         straight to a hosted game's lobby (-who all|friends|private: who may join over Steam)
 //   -join lan:<ip>          straight into the lobby of the game at that address
 //   -join steam:<id>        ... of a Steam host (account id or lobby id, SteamID64)
 //   -name <name>            player name for this session
@@ -20,6 +20,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <winhttp.h>
+#include <bcrypt.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include "../net/pak.h"
@@ -145,10 +146,20 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
     return b;
 }
 
-// ---------------------------------------------------------------- self-update (patch build)
-// Every start asks GitHub for the latest release. A newer FIFA98.exe is downloaded next to this one,
-// checked (it must carry a game archive), swapped in (a running exe may be renamed) and started with
-// the same command line. Offline or no write access: the game just starts. "-noupdate" skips it.
+// ---------------------------------------------------------------- self-update
+// Every start asks GitHub for the latest public release: the patch FIFA98.exe (~3 MB, only our own
+// work, no EA files). A newer one is downloaded and checked: GitHub's SHA-256 digest of the asset, the
+// archive footer and the CRC of every file in it.
+//  - Patch build: the download *is* the new FIFA98.exe.
+//  - Full build (the whole game in one exe): a new exe is written next to this one from the new launcher,
+//    our new files from the download, the EA files from this exe, and the EA files we change rebuilt from
+//    their originals (kept inside the full exe as _original\...) plus the new diffs. Only ~3 MB is
+//    downloaded; the EA files never come from the internet.
+// Then <exe> -> <exe>.old, <exe>.new -> <exe> (a running exe may be renamed; on failure the old exe is put
+// back) and the new exe starts with the same command line and FIFA98_SELFUPDATED=1, so one start never
+// updates twice. Offline, slow (2.5 s), no write access, no disk space: the game starts as it is.
+// Off: -noupdate, a file "no-update" in Documents\My Games\FIFA 98, or FIFA98_NOUPDATE=1.
+// Test: FIFA98_UPDATE_URL = the URL of a releases/latest JSON (http allowed): mod\test\update-test.ps1.
 
 #define STR2(x) #x
 #define STR(x) STR2(x)
@@ -157,7 +168,7 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
 #else
 #define FIFA98_VERSION "0.0.0"
 #endif
-#define UPDATE_API L"/repos/patatties/fifa98-online/releases/latest"
+#define UPDATE_API L"https://api.github.com/repos/patatties/fifa98-online/releases/latest"
 
 static void ulog(const char *fmt, ...)
 {
@@ -168,7 +179,7 @@ static void ulog(const char *fmt, ...)
     fputc('\n', g_ulog); fflush(g_ulog);
 }
 
-// GET an https URL; returns malloc'ed body (0-terminated) or NULL
+// GET an http(s) URL; returns malloc'ed body (0-terminated) or NULL
 static uint8_t *https_get(const wchar_t *url, DWORD *size, DWORD timeout_ms)
 {
     URL_COMPONENTSW uc = { sizeof uc };
@@ -181,7 +192,8 @@ static uint8_t *https_get(const wchar_t *url, DWORD *size, DWORD timeout_ms)
     WinHttpSetTimeouts(s, timeout_ms, timeout_ms, timeout_ms, timeout_ms * 4);
     HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
     HINTERNET r = NULL;
-    if (c) r = WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (c) r = WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                  uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
     DWORD status = 0, sl = sizeof status;
     if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL) &&
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &sl, NULL) && status == 200) {
@@ -192,6 +204,7 @@ static uint8_t *https_get(const wchar_t *url, DWORD *size, DWORD timeout_ms)
             if (!WinHttpReadData(r, body + len, avail, &got) || !got) break;
             len += got;
         }
+        if (!body) body = malloc(1);
     }
     if (r) WinHttpCloseHandle(r);
     if (c) WinHttpCloseHandle(c);
@@ -226,55 +239,293 @@ static int json_str(const char *from, const char *key, char *out, size_t n)
     return 1;
 }
 
+static int sha256_hex(const uint8_t *p, DWORD n, char out[65])
+{
+    BCRYPT_ALG_HANDLE a; BCRYPT_HASH_HANDLE h; uint8_t d[32]; int ok = 0;
+    if (BCryptOpenAlgorithmProvider(&a, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) return 0;
+    if (BCryptCreateHash(a, &h, NULL, 0, NULL, 0, 0) == 0) {
+        ok = BCryptHashData(h, (PUCHAR)p, n, 0) == 0 && BCryptFinishHash(h, d, 32, 0) == 0;
+        BCryptDestroyHash(h);
+    }
+    BCryptCloseAlgorithmProvider(a, 0);
+    for (int i = 0; i < 32; i++) sprintf(out + 2 * i, "%02x", d[i]);
+    return ok;
+}
+
+// a small "updating" note while the download and the rewrite run; never takes focus
+static DWORD g_busy_tid;
+static DWORD WINAPI busy_thread(LPVOID arg)
+{
+    void **a = arg;
+    int w = 380, h = 64, sx = GetSystemMetrics(SM_CXSCREEN), sy = GetSystemMetrics(SM_CYSCREEN);
+    HWND win = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, "STATIC", (const char *)a[0],
+                               WS_POPUP | WS_BORDER | SS_CENTER | SS_CENTERIMAGE, (sx - w) / 2, (sy - h) / 2, w, h, NULL, NULL, NULL, NULL);
+    if (win) { SendMessageA(win, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 0); ShowWindow(win, SW_SHOWNOACTIVATE); }
+    MSG m; PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE);       // the thread's queue exists now
+    SetEvent((HANDLE)a[1]);
+    while (GetMessageA(&m, NULL, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageA(&m); }
+    if (win) DestroyWindow(win);
+    return 0;
+}
+
+static void busy(const char *text)
+{
+    if (g_update_only || g_busy_tid) return;
+    static char t[160]; snprintf(t, sizeof t, "%s", text);
+    void *a[2] = { t, CreateEventA(NULL, TRUE, FALSE, NULL) };
+    HANDLE th = CreateThread(NULL, 0, busy_thread, a, 0, &g_busy_tid);
+    if (th) { WaitForSingleObject(a[1], 3000); CloseHandle(th); } else g_busy_tid = 0;
+    CloseHandle(a[1]);
+}
+
+static void busy_end(void)
+{
+    if (g_busy_tid) PostThreadMessageA(g_busy_tid, WM_QUIT, 0, 0);
+    g_busy_tid = 0;
+}
+
 enum { UPD_CURRENT, UPD_FAILED, UPD_OFF, UPD_UPDATED };
 static char g_new_version[32];
 
-static int self_update(LPSTR cmd, int noupdate)
+// the latest release: tag, download URL and SHA-256 of FIFA98.exe; 0 = no (usable) answer
+static int latest_release(char *tag, char *url, char *sha)
+{
+    wchar_t api[1024] = UPDATE_API;
+    char env[1024];
+    if (GetEnvironmentVariableA("FIFA98_UPDATE_URL", env, sizeof env)) MultiByteToWideChar(CP_UTF8, 0, env, -1, api, 1024);
+    DWORD n = 0;
+    char *json = (char *)https_get(api, &n, 2500);
+    if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return 0; }
+    tag[0] = url[0] = sha[0] = 0;
+    json_str(json, "tag_name", tag, 32);
+    char v[64], d[96];
+    for (const char *p = strstr(json, "\"name\":"); p; p = strstr(p + 1, "\"name\":")) {
+        if (!json_str(p, "name", v, sizeof v) || strcmp(v, "FIFA98.exe")) continue;
+        json_str(p, "browser_download_url", url, 1024);
+        if (json_str(p, "digest", d, sizeof d) && !_strnicmp(d, "sha256:", 7)) snprintf(sha, 65, "%s", d + 7);
+        break;
+    }
+    free(json);
+    if (!tag[0]) { ulog("update check: unexpected answer, version %s", FIFA98_VERSION); return 0; }
+    return 1;
+}
+
+// downloads the patch FIFA98.exe of a release and checks it; returns it (malloc'ed) or NULL
+static uint8_t *download_patch(const char *url, const char *sha, DWORD *n)
+{
+    wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
+    uint8_t *x = https_get(wurl, n, 15000);
+    if (!x || *n < 4096 || *n > 64u << 20) { ulog("download failed (%lu bytes)", x ? (unsigned long)*n : 0ul); free(x); return NULL; }
+    char h[65];
+    if (!sha[0]) { ulog("the release gives no SHA-256 for FIFA98.exe: not used"); free(x); return NULL; }
+    if (!sha256_hex(x, *n, h) || _stricmp(h, sha)) { ulog("SHA-256 does not match (got %s, release says %s): not used", h, sha); free(x); return NULL; }
+    pak_footer ft; memcpy(&ft, x + *n - sizeof ft, sizeof ft);
+    if (memcmp(ft.magic, PAK_MAGIC, 8) || ft.mode != PAK_PATCH || ft.count > 100000 ||
+        ft.entries + (uint64_t)ft.count * sizeof(pak_entry) > *n - sizeof ft) { ulog("the download is not a FIFA98.exe"); free(x); return NULL; }
+    const pak_entry *e = (const pak_entry *)(x + ft.entries);
+    for (uint32_t i = 0; i < ft.count; i++) {
+        if ((uint64_t)e[i].name_off + e[i].name_len > ft.entries || e[i].data_off + e[i].data_size > ft.entries ||
+            (e[i].kind == PAK_RAW && (e[i].size != e[i].data_size || pak_crc32(x + e[i].data_off, e[i].data_size) != e[i].result_crc))) {
+            ulog("the download is damaged (file %u)", i); free(x); return NULL;
+        }
+    }
+    return x;
+}
+
+// <exe>.new -> <exe>, then the new exe starts (or, with --update-only, we are done)
+static int swap_in(const char *neu, const char *tag, LPSTR cmd)
 {
     char old[MAX_PATH]; snprintf(old, sizeof old, "%s.old", g_self);
-    for (int k = 0; k < 10 && GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(old); k++) Sleep(200);
-    if (noupdate) { ulog("updates off (-noupdate), version %s", FIFA98_VERSION); return UPD_OFF; }
-
-    DWORD n = 0;
-    char *json = (char *)https_get(L"https://api.github.com" UPDATE_API, &n, 2500);
-    if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return UPD_FAILED; }
-    char tag[32] = "", url[1024] = "";
-    const char *asset = strstr(json, "\"browser_download_url\"");
-    for (; asset; asset = strstr(asset + 1, "\"browser_download_url\""))
-        if (json_str(asset, "browser_download_url", url, sizeof url) && strstr(url, "/FIFA98.exe")) break;
-    json_str(json, "tag_name", tag, sizeof tag);
-    free(json);
-    if (!tag[0]) { ulog("update check: unexpected answer, version %s", FIFA98_VERSION); return UPD_FAILED; }
-    if (!asset || version_cmp(tag, FIFA98_VERSION) <= 0) { ulog("up to date (%s, latest %s)", FIFA98_VERSION, tag); return UPD_CURRENT; }
-
-    ulog("updating %s -> %s", FIFA98_VERSION, tag);
-    wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
-    uint8_t *exe = https_get(wurl, &n, 15000);
-    pak_footer ft;
-    if (!exe || n < 4096 || n > 64u << 20 || (memcpy(&ft, exe + n - sizeof ft, sizeof ft), memcmp(ft.magic, PAK_MAGIC, 8)) || ft.mode != PAK_PATCH) {
-        ulog("download failed or not a FIFA98.exe (%lu bytes)", (unsigned long)n); free(exe); return UPD_FAILED;
-    }
-    char neu[MAX_PATH]; snprintf(neu, sizeof neu, "%s.new", g_self);
-    HANDLE f = CreateFileA(neu, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) { ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError()); free(exe); return UPD_FAILED; }
-    DWORD w; WriteFile(f, exe, n, &w, NULL); CloseHandle(f); free(exe);
-    if (w != n || !MoveFileExA(g_self, old, MOVEFILE_REPLACE_EXISTING) || !MoveFileExA(neu, g_self, MOVEFILE_REPLACE_EXISTING)) {
+    if (!MoveFileExA(g_self, old, MOVEFILE_REPLACE_EXISTING) || !MoveFileExA(neu, g_self, MOVEFILE_REPLACE_EXISTING)) {
         ulog("could not swap in the new version (error %lu)", GetLastError());
         if (GetFileAttributesA(g_self) == INVALID_FILE_ATTRIBUTES) MoveFileA(old, g_self);
         DeleteFileA(neu);
         return UPD_FAILED;
     }
     snprintf(g_new_version, sizeof g_new_version, "%s", tag[0] == 'v' ? tag + 1 : tag);
+    busy_end();
     if (g_update_only) { ulog("updated to %s", tag); return UPD_UPDATED; }
-    char line[MAX_PATH * 2]; snprintf(line, sizeof line, "\"%s\" %s", g_self, cmd ? cmd : "");
+    char line[MAX_PATH * 2 + 1024]; snprintf(line, sizeof line, "\"%s\" %s", g_self, cmd ? cmd : "");
+    SetEnvironmentVariableA("FIFA98_SELFUPDATED", "1");
     STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi;
     if (CreateProcessA(g_self, line, NULL, NULL, FALSE, 0, NULL, g_dir, &si, &pi)) {
         ulog("started %s", tag);
+        if (g_ulog) fclose(g_ulog);
         CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         ExitProcess(0);
     }
+    SetEnvironmentVariableA("FIFA98_SELFUPDATED", NULL);
     ulog("could not start the new version (error %lu)", GetLastError());
     return UPD_UPDATED;
+}
+
+// ---- full build: write the new exe from this one + the downloaded patch exe
+
+typedef struct { HANDLE f; uint64_t pos; int ok; } wout;
+static void wput(wout *o, const void *p, DWORD n)
+{
+    DWORD w = 0;
+    if (o->ok && n && (!WriteFile(o->f, p, n, &w, NULL) || w != n)) o->ok = 0;
+    o->pos += n;
+}
+
+static int full_find(const char *name)
+{
+    for (uint32_t i = 0; i < g_ft.count; i++) if (!strcmp(g_name[i], name)) return (int)i;
+    return -1;
+}
+
+static uint8_t *full_read(int i, DWORD *n)            // a RAW entry of this exe
+{
+    if (i < 0 || g_ent[i].kind != PAK_RAW) return NULL;
+    uint8_t *b = malloc(g_ent[i].data_size ? g_ent[i].data_size : 1);
+    if (!read_at(g_ent[i].data_off, b, g_ent[i].data_size)) { free(b); return NULL; }
+    *n = g_ent[i].data_size;
+    return b;
+}
+
+// the new content of one file of the patch exe: our file itself, or an EA file with the new changes
+static uint8_t *new_content(const uint8_t *px, const pak_entry *pe, const char *name, DWORD *n)
+{
+    if (pe->kind == PAK_RAW) {
+        uint8_t *b = malloc(pe->data_size ? pe->data_size : 1);
+        memcpy(b, px + pe->data_off, pe->data_size); *n = pe->data_size;
+        return b;
+    }
+    // DIFF: the untouched original that this exe keeps as _original\<name>, unpacked like the patch build does
+    char on[MAX_PATH]; snprintf(on, sizeof on, "_original\\%s", name);
+    DWORD bn = 0; uint8_t *b = full_read(full_find(on), &bn);
+    if (b && (pe->flags & PAK_REFPACK) && pak_is_refpack(b, bn)) {
+        uint32_t un = 0; uint8_t *u = pak_unrefpack(b, bn, &un); free(b); b = u; bn = u ? un : 0;
+    }
+    if (b && (bn != pe->size || pak_crc32(b, bn) != pe->orig_crc)) { free(b); b = NULL; }
+    if (!b) {   // no original kept (older full build): the current file, if the new changes cover the old ones
+        b = full_read(full_find(name), &bn);
+        if (b && bn == pe->size && pak_crc32(b, bn) == pe->result_crc) { *n = bn; return b; }
+        if (b && bn != pe->size) { free(b); b = NULL; }
+    }
+    if (!b || !pak_apply_diff(b, bn, px + pe->data_off, pe->data_size) || pak_crc32(b, bn) != pe->result_crc) {
+        ulog("cannot rebuild %s from this exe", name); free(b); return NULL;
+    }
+    *n = bn;
+    return b;
+}
+
+static int full_rewrite(const uint8_t *px, DWORD pn, const char *neu)
+{
+    pak_footer pf; memcpy(&pf, px + pn - sizeof pf, sizeof pf);
+    const pak_entry *pe = (const pak_entry *)(px + pf.entries);
+    uint64_t pe_end = pf.entries;                      // the launcher: everything before the archive
+    char **pnm = calloc(pf.count ? pf.count : 1, sizeof *pnm);
+    char *used = calloc(pf.count ? pf.count : 1, 1);
+    for (uint32_t k = 0; k < pf.count; k++) {
+        if (pe[k].name_off < pe_end) pe_end = pe[k].name_off;
+        if (pe[k].data_off < pe_end) pe_end = pe[k].data_off;
+        pnm[k] = calloc(1, pe[k].name_len + 1); memcpy(pnm[k], px + pe[k].name_off, pe[k].name_len);
+    }
+    uint32_t cap = g_ft.count + pf.count, cnt = 0;
+    pak_entry *oe = calloc(cap, sizeof *oe);
+    const char **onm = calloc(cap, sizeof *onm);
+    uint8_t *buf = malloc(1 << 20);
+
+    HANDLE f = CreateFileA(neu, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    wout o = { f, 0, f != INVALID_HANDLE_VALUE };
+    if (!o.ok) ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError());
+    wput(&o, px, (DWORD)pe_end);
+
+    // this exe's files in their order: replaced where the download has a new version, else copied
+    for (uint32_t i = 0; i < g_ft.count && o.ok; i++) {
+        int k = -1;
+        for (uint32_t j = 0; j < pf.count; j++) if (!strcmp(pnm[j], g_name[i])) { k = (int)j; break; }
+        pak_entry e = g_ent[i];
+        if (e.kind != PAK_RAW) { ulog("this exe is not a full build (%s)", g_name[i]); o.ok = 0; break; }
+        if (k >= 0) used[k] = 1;
+        if (k >= 0 && pe[k].kind != PAK_ORIG) {
+            DWORD n; uint8_t *b = new_content(px, &pe[k], pnm[k], &n);
+            if (!b) { o.ok = 0; break; }
+            e.flags = pe[k].flags & PAK_EXTRACT; e.data_size = e.size = n; e.result_crc = pak_crc32(b, n);
+            e.data_off = o.pos; wput(&o, b, n); free(b);
+        } else {                                       // an EA file (or one of ours that did not change)
+            uint64_t src = e.data_off; uint32_t left = e.data_size;
+            e.data_off = o.pos;
+            while (left && o.ok) {
+                DWORD c = left < (1u << 20) ? left : (1u << 20);
+                if (!read_at(src, buf, c)) { ulog("cannot read this exe (%s)", g_name[i]); o.ok = 0; break; }
+                wput(&o, buf, c); src += c; left -= c;
+            }
+        }
+        oe[cnt] = e; onm[cnt++] = g_name[i];
+    }
+    // new files of ours
+    for (uint32_t k = 0; k < pf.count && o.ok; k++) {
+        if (used[k]) continue;
+        if (pe[k].kind == PAK_ORIG) { ulog("%s is not in this exe", pnm[k]); o.ok = 0; break; }
+        DWORD n; uint8_t *b = new_content(px, &pe[k], pnm[k], &n);
+        if (!b) { o.ok = 0; break; }
+        pak_entry e = { 0 };
+        e.kind = PAK_RAW; e.flags = pe[k].flags & PAK_EXTRACT; e.data_size = e.size = n; e.result_crc = pak_crc32(b, n);
+        e.data_off = o.pos; wput(&o, b, n); free(b);
+        oe[cnt] = e; onm[cnt++] = pnm[k];
+    }
+    // names, entries, footer
+    for (uint32_t j = 0; j < cnt && o.ok; j++) {
+        oe[j].name_off = (uint32_t)o.pos; oe[j].name_len = (uint16_t)strlen(onm[j]);
+        wput(&o, onm[j], oe[j].name_len);
+    }
+    pak_footer nf; memcpy(nf.magic, PAK_MAGIC, 8); nf.entries = o.pos; nf.count = cnt; nf.mode = PAK_FULL;
+    wput(&o, oe, cnt * sizeof *oe);
+    wput(&o, &nf, sizeof nf);
+    if (f != INVALID_HANDLE_VALUE) { if (o.ok && !FlushFileBuffers(f)) o.ok = 0; CloseHandle(f); }
+    if (!o.ok) { if (f != INVALID_HANDLE_VALUE) ulog("writing the new exe failed (disk full?)"); DeleteFileA(neu); }
+    else ulog("new exe written: %u files, %llu MB", cnt, (unsigned long long)(o.pos >> 20));
+    for (uint32_t k = 0; k < pf.count; k++) free(pnm[k]);
+    free(pnm); free(used); free(oe); free(onm); free(buf);
+    return o.ok;
+}
+
+static int self_update(LPSTR cmd, int noupdate)
+{
+    char old[MAX_PATH], neu[MAX_PATH];
+    snprintf(old, sizeof old, "%s.old", g_self); snprintf(neu, sizeof neu, "%s.new", g_self);
+    for (int k = 0; k < 10 && GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(old); k++) Sleep(200);
+    DeleteFileA(neu);
+    const char *kind = g_ft.mode == PAK_PATCH ? "patch" : "full";
+
+    char v[16], nf[MAX_PATH]; snprintf(nf, sizeof nf, "%s\\no-update", g_saves);
+    if (GetEnvironmentVariableA("FIFA98_SELFUPDATED", v, sizeof v)) {   // loop protection
+        SetEnvironmentVariableA("FIFA98_SELFUPDATED", NULL);
+        ulog("started after the update, version %s (%s build)", FIFA98_VERSION, kind);
+        return UPD_CURRENT;
+    }
+    const char *off = noupdate ? "-noupdate" : GetFileAttributesA(nf) != INVALID_FILE_ATTRIBUTES ? "no-update file in My Games\\FIFA 98" :
+                      GetEnvironmentVariableA("FIFA98_NOUPDATE", v, sizeof v) && strcmp(v, "0") ? "FIFA98_NOUPDATE" : NULL;
+    if (off) { ulog("updates off (%s), version %s (%s build)", off, FIFA98_VERSION, kind); return UPD_OFF; }
+
+    char tag[32], url[1024], sha[65];
+    if (!latest_release(tag, url, sha)) return UPD_FAILED;
+    if (version_cmp(tag, FIFA98_VERSION) <= 0) { ulog("up to date (%s, latest %s, %s build)", FIFA98_VERSION, tag, kind); return UPD_CURRENT; }
+    if (!url[0]) { ulog("release %s has no FIFA98.exe", tag); return UPD_FAILED; }
+
+    ulog("updating %s -> %s (%s build)", FIFA98_VERSION, tag, kind);
+    char note[96]; snprintf(note, sizeof note, "FIFA 98 Online: updating to %s ...", tag);
+    busy(note);
+    DWORD n = 0;
+    uint8_t *px = download_patch(url, sha, &n);
+    if (!px) { busy_end(); return UPD_FAILED; }
+    int ok;
+    if (g_ft.mode == PAK_PATCH) {
+        HANDLE f = CreateFileA(neu, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        DWORD w = 0;
+        ok = f != INVALID_HANDLE_VALUE && WriteFile(f, px, n, &w, NULL) && w == n;
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        if (!ok) { ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError()); DeleteFileA(neu); }
+    } else ok = full_rewrite(px, n, neu);
+    free(px);
+    if (!ok) { busy_end(); return UPD_FAILED; }
+    CloseHandle(g_pak); g_pak = INVALID_HANDLE_VALUE;   // the exe is renamed now
+    int r = swap_in(neu, tag, cmd);
+    busy_end();
+    return r;
 }
 
 // ---------------------------------------------------------------- command line
@@ -341,25 +592,17 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     FILE *vfile;
 
     char lp[MAX_PATH]; snprintf(lp, sizeof lp, "%s\\update.log", logs);
-    if (g_ft.mode == PAK_PATCH) {          // only the release (patch build) updates itself
-        g_ulog = fopen(lp, "a");
-        CloseHandle(g_pak); g_pak = INVALID_HANDLE_VALUE;   // the exe may be renamed now
-        int r = self_update(cmd, noupdate);
-        if (g_update_only) {
-            if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", r == UPD_UPDATED ? g_new_version : FIFA98_VERSION); fclose(vfile); }
-            ulog("--update-only: exit %d", r == UPD_UPDATED ? 0 : r);
-            if (g_ulog) fclose(g_ulog);
-            return r == UPD_UPDATED ? 0 : r;
-        }
-        if (g_ulog) { fclose(g_ulog); g_ulog = NULL; }
-        g_pak = CreateFileA(g_self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    } else if (g_update_only) {            // the full build does not update itself
-        g_ulog = fopen(lp, "a");
-        ulog("--update-only: updates are off (full build, version %s), exit 2", FIFA98_VERSION);
+    // both builds update themselves (see self_update)
+    g_ulog = fopen(lp, "a");
+    int r = self_update(cmd, noupdate);
+    if (g_update_only) {
+        if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", r == UPD_UPDATED ? g_new_version : FIFA98_VERSION); fclose(vfile); }
+        ulog("--update-only: exit %d", r == UPD_UPDATED ? 0 : r);
         if (g_ulog) fclose(g_ulog);
-        if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", FIFA98_VERSION); fclose(vfile); }
-        return 2;
+        return r == UPD_UPDATED ? 0 : r;
     }
+    if (g_ulog) { fclose(g_ulog); g_ulog = NULL; }
+    if (g_pak == INVALID_HANDLE_VALUE) open_pak();   // swapped in, but the new exe did not start: use it here
     if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", FIFA98_VERSION); fclose(vfile); }
 
     char temp[MAX_PATH]; GetTempPathA(sizeof temp, temp);

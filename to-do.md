@@ -107,6 +107,14 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
   with the default route instead of the first address (could be a Hyper-V switch)
 - [ ] `-join steam:` between two PCs (needs a second Steam account)
 - [ ] Not done: `-password` (FIFA 98 games have no password; accepted and ignored), team choice and half length from the command line
+- [x] Full build updates itself (tracker #6, 2026-12-12): at every start and with `--update-only` it downloads only the
+  public patch FIFA98.exe (~3 MB, SHA-256 from GitHub's asset digest, CRC per file) and writes a new exe: new launcher,
+  our new files, EA files copied from itself, patched EA files rebuilt from `_original\...` copies kept in the full exe
+  + the new diffs. All-or-nothing (`.new`, swap via `.old`), restart with `FIFA98_SELFUPDATED=1` (loop protection).
+  Opt-out: `-noupdate`, `no-update` file in My Games\FIFA 98, `FIFA98_NOUPDATE=1`. Small "updating" note, never focused.
+  Test: `mod/test/update-test.ps1` (fake GitHub on localhost via `FIFA98_UPDATE_URL`)
+- [ ] Test the full-build update on the Windows PC (`mod/test/update-test.ps1`, `mod/test/cmdline.ps1`)
+- [x] `-who private`: invite-only Steam lobby (type private, no "Join game" rich presence), via Invite Friend
 
 ## Loose ends
 - [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)

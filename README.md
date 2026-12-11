@@ -58,7 +58,7 @@ Your installation stays exactly as it was: FIFA98.exe changes nothing in the gam
 registry. It brings its own copies of dgVoodoo, DSOAL and the Steam API, applies the mod to the game while it starts,
 and cleans up after itself when you quit. To remove the mod, delete FIFA98.exe.
 
-**FIFA98.exe updates itself.** At every start it checks for a new release here and, if there is one, takes it before the game starts. Everybody plays the same version without thinking about it. (Start it with `-noupdate` to skip the check.)
+**FIFA98.exe updates itself.** At every start it checks for a new release here and, if there is one, takes it before the game starts. Everybody plays the same version without thinking about it. A FIFA98.exe with the whole game inside updates itself too: it downloads only the ~3 MB release (checked by SHA-256) and rebuilds itself from it, keeping the game's own files; if anything fails, the old exe stays and the game starts as it was. Updates are off with `-noupdate` (this start), a file named `no-update` in `Documents\My Games\FIFA 98`, or `FIFA98_NOUPDATE=1`.
 
 **Steam** is only needed for playing over the internet: have Steam running and logged in when you start the game.
 Without Steam you play on your LAN. (The mod uses Steam's test app for now, so your friends see you as playing
@@ -94,9 +94,9 @@ public games all appear there.
 |---|---|
 | `-window` | Play in a window. |
 | `-noupdate` | Skip the update check at this start. |
-| `--update-only` | Update FIFA98.exe and exit, without starting the game and without any window. Exit code `0`: up to date or updated; `1`: update failed (offline, bad download); `2`: updates are off (the full build, or `-noupdate`). The result is in `logs\update.log`. |
+| `--update-only` | Update FIFA98.exe and exit, without starting the game and without any window. Works for both builds. Exit code `0`: up to date or updated; `1`: update failed (offline, bad download, no disk space); `2`: updates are off (`-noupdate`, the `no-update` file or `FIFA98_NOUPDATE=1`). The result is in `logs\update.log`. |
 | `-host lan` / `-host steam` | Go straight to the lobby of a new game (Friendly) that you host. Both values host the same game: players on your LAN and over Steam can join it. |
-| `-who all` / `-who friends` | With `-host`: who can find the game over Steam, everyone (default) or only your Steam friends. |
+| `-who all` / `-who friends` / `-who private` | With `-host`: who can find the game over Steam: everyone (default), only your Steam friends, or only players you invite (an invite-only lobby that no list shows; use **Invite Friend** in the lobby). On LAN everyone in the network sees the game. |
 | `-join lan:<ip>` | Go straight into the lobby of the game hosted at that address (or computer name). |
 | `-join steam:<id>` | Go straight into the lobby of a Steam host: the host's SteamID64, or the Steam lobby id. |
 | `-name <name>` | Your player name for this session (use quotes for a name with spaces). |

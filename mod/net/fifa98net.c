@@ -114,6 +114,7 @@ typedef struct {                // header in front of every IPX packet on the wi
 enum { MODE_NONE, MODE_LAN, MODE_STEAM };
 int g_mode = MODE_NONE;             // set by the transport's open thunk
 int g_public = 1;                   // host a public Steam lobby (else friends only); set by the open thunk
+static int g_private;                // -who private: invite-only Steam lobby, not in any list, no "Join game"
 static char g_match_type[32] = "Friendly";   // match type the host chose (Steam lobby data "mode")
 #define STR2(x) #x
 #define STR(x) STR2(x)
@@ -541,9 +542,10 @@ static void steam_host(int on)
     if (!st.ready || on == st.hosting) return;
     st.hosting = on;
     if (on) {
-        st.lobby_call = st.CreateLobby(st.mm, g_public ? 2 /* public */ : 1 /* friends only */, MAX_PLAYERS);
+        int type = g_private ? 0 /* private: invite only */ : g_public ? 2 /* public */ : 1 /* friends only */;
+        st.lobby_call = st.CreateLobby(st.mm, type, MAX_PLAYERS);
         st.SetRichPresence(st.friends, "status", "Hosting a FIFA 98 game");
-        logf("Steam: hosting, creating %s lobby", g_public ? "a public" : "a friends-only");
+        logf("Steam: hosting, creating %s lobby", type == 0 ? "an invite-only" : type == 2 ? "a public" : "a friends-only");
     } else {
         if (st.lobby) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
         st.ClearRichPresence(st.friends);
@@ -570,8 +572,8 @@ static void steam_callbacks(void)
                     st.SetLobbyData(st.mm, st.lobby, "name", (const char *)0x005E8F38);   // player name
                     st.SetLobbyData(st.mm, st.lobby, "mode", g_match_type);
                     char conn[64]; snprintf(conn, sizeof conn, "+connect_lobby %llu", (unsigned long long)st.lobby);
-                    st.SetRichPresence(st.friends, "connect", conn);
-                    logf("Steam: lobby %llu ready (%s)", (unsigned long long)st.lobby, g_public ? "public: everyone can find it" : "friends only");
+                    if (!g_private) st.SetRichPresence(st.friends, "connect", conn);   // "Join game" in the friends list
+                    logf("Steam: lobby %llu ready (%s)", (unsigned long long)st.lobby, g_private ? "invite only: Invite Friend in the lobby" : g_public ? "public: everyone can find it" : "friends only");
                     if (!st.hosting) { st.LeaveLobby(st.mm, st.lobby); st.lobby = 0; }
                 } else logf("Steam: creating the lobby failed");
             } else if (call == st.list_call) {           // public games: their hosts get our "find games"
@@ -1222,7 +1224,7 @@ __attribute__((naked)) static void kick_click_thunk(void)
 }
 
 // ---- -host / -join from the command line
-// FIFA98.exe passes "-host lan|steam" (with "-who all|friends") or "-join lan:<ip>|steam:<id>" as
+// FIFA98.exe passes "-host lan|steam" (with "-who all|friends|private") or "-join lan:<ip>|steam:<id>" as
 // FIFA98_HOST / FIFA98_JOIN / FIFA98_WHO. We walk the game's own menus as a player would, with the
 // same clicks as mod/test/lan2.ps1: Multiplayer, then Host Game + Friendly, or the target's game + Join
 // Game. While joining, the game browser lists only the target's game (auto_gate). If the target does
@@ -1265,8 +1267,9 @@ static void auto_init(void)
         g_auto.kind = AUTO_HOST;
         char who[16] = "";
         GetEnvironmentVariableA("FIFA98_WHO", who, sizeof who);
-        g_auto.friends_only = !_stricmp(who, "friends");
-        logf("auto: host (%s), open to %s", v, g_auto.friends_only ? "friends only" : "everyone");
+        g_private = !_stricmp(who, "private");
+        g_auto.friends_only = !_stricmp(who, "friends") || g_private;
+        logf("auto: host (%s), open to %s", v, g_private ? "invited players only (Steam)" : g_auto.friends_only ? "friends only" : "everyone");
         if (_stricmp(v, "lan") && _stricmp(v, "steam")) logf("auto: unknown -host value \"%s\", hosting anyway", v);
     } else if (GetEnvironmentVariableA("FIFA98_JOIN", v, sizeof v)) {
         g_auto.kind = AUTO_JOIN;

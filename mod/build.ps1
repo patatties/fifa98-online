@@ -67,7 +67,7 @@ Push-Location $launcherDir   # llvm-rc finds fifa98.ico relative to the current 
 & (Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-windres.exe') launcher.rc -o $res 2>&1 | ForEach-Object { "$_" }
 Pop-Location
 if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = 'Stop'; throw 'launcher resources failed' }
-& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $res -lshell32 -lwinhttp 2>&1 | ForEach-Object { "$_" }
+& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $res -lshell32 -lwinhttp -lbcrypt 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
 
@@ -84,6 +84,11 @@ function Src($f) {
     $b = Join-Path $out $f; if (Test-Path $b) { $b } else { Join-Path $game $f }
 }
 foreach ($f in $ours + 'fifartwc.exe', 'EACSND.dll') { $m += "raw|$f|$(Src $f)|x" }
+# the untouched originals of the EA files we change: the full build's self-update applies a new release's
+# diffs to them (mod/launcher/launcher.c, full_rewrite). Never extracted, never read by the game.
+$m += "raw|_original\fifartwc.exe|$(Join-Path $game 'fifartwc_origineel.exe')"
+foreach ($f in Get-ChildItem (Join-Path $game '_original\COMMON') -File) { $m += "raw|_original\COMMON\$($f.Name)|$($f.FullName)" }
+$m += "raw|_original\FEPACK\MODNET.ALL|$(Join-Path $game '_original\FEPACK\MODNET.ALL')"
 foreach ($d in $dataDirs) {
     foreach ($f in Get-ChildItem (Join-Path $game $d) -Recurse -File) {
         $x = if ($d -eq 'thrash') { '|x' } else { '' }
