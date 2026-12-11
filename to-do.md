@@ -99,7 +99,12 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] Logs always in `Documents\My Games\FIFA 98\logs` (`fifa98net.log`, `fifa98net-2.log`, `update.log`), also when `fifartwc.exe` runs on its own
 - [x] `-host lan|steam` (+ `-who all|friends`), `-join lan:<ip>` / `-join steam:<SteamID64 or lobby id>`, `-name <name>`: the DLL walks the game's own menus (Multiplayer, Host Game + Friendly, or the target's game + Join Game). Fallback: the normal game list after 20 s or 3 failed joins, reason in the log
 - [x] README: command line and the LAN discovery packet / Steam lobby keys for other programs
-- [ ] Test on the Windows PC: `mod/test/cmdline.ps1` (update-only both builds, host + join by themselves). Unverified until then: main menu screen name `mainmenu`, intro skip (space posted while no menu screen is active)
+- [x] Tested on the Windows PC (2026-12-11), `mod/test/cmdline.ps1` green: `--update-only` patch exit 0 / full exit 2,
+  no game process; `-host lan` + `-join lan:<LAN ip>` reach the lobby by themselves in 19 s (main menu reached
+  ~6 s after start, so `mainmenu` and the intro skip work; join on try 1). `-join` to an unreachable address lands
+  in the game list after 20 s with the reason in the log. `mod/test/lan2.ps1` (clicked by hand) still green
+- [x] Log line for `-name` showed an empty name (the game had not loaded it yet); the test now joins the adapter
+  with the default route instead of the first address (could be a Hyper-V switch)
 - [ ] `-join steam:` between two PCs (needs a second Steam account)
 - [ ] Not done: `-password` (FIFA 98 games have no password; accepted and ignored), team choice and half length from the command line
 

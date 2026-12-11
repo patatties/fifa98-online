@@ -1796,6 +1796,7 @@ static void save_player_name(const char *name)   // USER\network.dat, read by th
 #define NAME_MAX_CHARS  20
 static int game_name(const WCHAR *w, int n, char *a);
 static int g_name_given;                         // -name on the command line: that name for this session
+static char g_given_name[NAME_MAX_CHARS + 1];
 
 static void choose_player_name(void)
 {
@@ -1823,6 +1824,7 @@ static void choose_player_name(void)
         if (wn && wn < 128 && game_name(w, (int)wn, a)) {
             save_player_name(a);
             g_auto_name[0] = 0; g_name_given = 1;
+            snprintf(g_given_name, sizeof g_given_name, "%s", a);
             logf("player name \"%s\" (command line)", a);
             return;
         }
@@ -1864,7 +1866,7 @@ void use_steam_name(void)
 {
     const char *u8 = st.PersonaName(st.friends);
     if (!u8 || !*u8) return;
-    if (g_name_given) { logf("player name: \"%s\" from the command line kept", PLAYER_NAME); return; }
+    if (g_name_given) { logf("player name: \"%s\" from the command line kept (not the Steam name)", g_given_name); return; }
     if (PLAYER_NAME[0] && strcmp(PLAYER_NAME, g_auto_name)) { logf("player name: typed name \"%s\" kept", PLAYER_NAME); return; }
     WCHAR w[128]; char a[NAME_MAX_CHARS + 1];
     int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 128);

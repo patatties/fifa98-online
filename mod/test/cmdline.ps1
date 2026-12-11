@@ -28,7 +28,9 @@ foreach ($kind in 'patch', 'full') {
 # ---- 2. -host / -join (two instances)
 $env:FIFA98_MULTI = '1'
 function G([int]$idx) { $env:FIFA_IDX = $idx; powershell -NoProfile -File $s @args }
-$ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress
+# the LAN address: the adapter with the default route (not a Hyper-V/WSL virtual switch)
+$ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1).IPv4Address.IPAddress
+if (-not $ip) { $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress }
 
 G 0 stop | Out-Null
 $env:FIFA98_HOST = 'lan'; $env:FIFA98_NAME = 'Host Test'
