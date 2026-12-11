@@ -86,9 +86,40 @@ public games all appear there.
 - **Play in a window:** start `FIFA98.exe -window` (for example from a shortcut).
 - **Your own name** sticks for the session; the next start gives you a new star again.
 
+### Command line
+
+`FIFA98.exe` understands these options (for shortcuts, and for launchers such as TwoFly):
+
+| Option | What it does |
+|---|---|
+| `-window` | Play in a window. |
+| `-noupdate` | Skip the update check at this start. |
+| `--update-only` | Update FIFA98.exe and exit, without starting the game and without any window. Exit code `0`: up to date or updated; `1`: update failed (offline, bad download); `2`: updates are off (the full build, or `-noupdate`). The result is in `logs\update.log`. |
+| `-host lan` / `-host steam` | Go straight to the lobby of a new game (Friendly) that you host. Both values host the same game: players on your LAN and over Steam can join it. |
+| `-who all` / `-who friends` | With `-host`: who can find the game over Steam, everyone (default) or only your Steam friends. |
+| `-join lan:<ip>` | Go straight into the lobby of the game hosted at that address (or computer name). |
+| `-join steam:<id>` | Go straight into the lobby of a Steam host: the host's SteamID64, or the Steam lobby id. |
+| `-name <name>` | Your player name for this session (use quotes for a name with spaces). |
+
+If the game to join does not answer within 20 seconds, or joining fails three times, you land in the normal game
+list with every game listed, and the log says why. FIFA 98 games have no password: `-password` is accepted and
+ignored. Team choice and half length are set in the game's own menus.
+
+Examples:
+
+```
+FIFA98.exe --update-only
+FIFA98.exe -host steam -who friends -name "Dennis"
+FIFA98.exe -join lan:192.168.1.20
+FIFA98.exe -join steam:76561197960287930
+```
+
+`Documents\My Games\FIFA 98\version.txt` holds the version of the last FIFA98.exe that started or updated.
+
 ### Something went wrong?
 
-The mod writes a log to `Documents\My Games\FIFA 98\fifa98net.log` (network, Steam, errors). Send that file with a
+The mod writes its logs to `Documents\My Games\FIFA 98\logs`: `fifa98net.log` (network, Steam, errors; a second
+instance on the same PC writes `fifa98net-2.log`) and `update.log`. Send `fifa98net.log` with a
 short description of what happened, or [open an issue](https://github.com/patatties/fifa98-online/issues).
 
 ## Coming next
@@ -114,7 +145,7 @@ See [goal.md](goal.md) for the goals and [to-do.md](to-do.md) for all open work.
 | `mod/patches/text.patch` | Modern menu texts for the `COMMON/FC*.BIN` string tables (by index, 7 languages) |
 | `mod/net/fifa98net.c` | The mod DLL: LAN + Steam transport behind the game's IPX layer, SAP agent, menus (cursor owner, lobby, team sides, host flow), player names |
 | `mod/net/vfs.c`, `mod/net/pak.h` | File layer of FIFA98.exe: game files from the exe or the original folder, saves in My Games |
-| `mod/launcher/launcher.c` | FIFA98.exe launcher (self-update, run folder, `-window`) |
+| `mod/launcher/launcher.c` | FIFA98.exe launcher (self-update, run folder, command line) |
 | `mod/VERSION`, `mod/release.ps1` | Version of the release, and the script that publishes it |
 | `mod/tools/petool/` | .NET tool: disassembler (Iced), patcher, FCLG text tables, EA BIGF/RefPack/FSH, title graphic, archive packer |
 | `mod/test/` | Test helpers: windowed instances, window-message input, two-instance LAN scenario |
@@ -145,7 +176,7 @@ Raise the version in `mod\VERSION`, commit, then:
 .\mod\release.ps1 -Notes "What changed"
 ```
 
-This builds everything and publishes `dist\patch\FIFA98.exe` as GitHub release `v<version>`. Every player's FIFA98.exe picks it up at its next start (the update log is `Documents\My Games\FIFA 98\update.log`).
+This builds everything and publishes `dist\patch\FIFA98.exe` as GitHub release `v<version>`. Every player's FIFA98.exe picks it up at its next start (the update log is `Documents\My Games\FIFA 98\logs\update.log`).
 
 ### How the multiplayer works
 
@@ -155,3 +186,33 @@ virtual IPX network: IPX packets travel as UDP on the LAN and as Steam networkin
 discovery is the game's own Novell SAP protocol; a small SAP agent in the DLL answers for the host at once. The menus
 of a network game are lockstep: every PC runs them on the same shared input, so changes there are decided only from
 that shared input to keep every PC in step.
+
+### Finding games from another program (LAN and Steam)
+
+For launchers that want their own game list. The format is fixed for wire version 1.
+
+**LAN.** Every packet is UDP. Broadcasts go to port **21398** (bound with `SO_REUSEADDR`, so a listener can share it);
+answers come back by unicast to the sender's address. A packet is a 22-byte header followed by an IPX payload:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | magic `46 39 38 4E` ("F98N") |
+| 4 | 1 | wire version `01` |
+| 5 | 1 | `00` |
+| 6 | 6 | source node (random per game instance; pick your own, with bit `0x02` of the first byte set) |
+| 12 | 2 | source IPX socket (big-endian) |
+| 14 | 6 | destination node (`FF FF FF FF FF FF` = broadcast) |
+| 20 | 2 | destination IPX socket (big-endian) |
+
+Game discovery is Novell SAP on IPX socket `0x0452`, service type `0x08BE`:
+
+- **Query:** header (destination node broadcast, destination socket `04 52`) + payload `00 01 08 BE`.
+- **Answer / advert:** payload `00 02` followed by 64-byte entries: service type (2, `08 BE`), name (48, zero
+  padded, as the game advertises it), network (4), node (6), IPX socket (2), hops (2). The host answers a query at
+  once and also broadcasts the same advert regularly, so listening on port 21398 is enough to see LAN games.
+- A full game (2 players) stops answering and drops out of every list.
+
+**Steam.** A host creates a lobby (AppID 480 unless `steam_appid.txt` says otherwise) with lobby data
+`game=fifa98-online`, `ver=<mod version>`, `host=<host SteamID64>`, `name=<player name>`, `mode=<match type>` and
+`players=<n>/2`. "Everyone" makes it public (findable with a lobby list filter on `game` and `ver`); "Friends only"
+makes it friends-only (visible through the friend's game info). `-join steam:<host SteamID64 or lobby id>` joins it.

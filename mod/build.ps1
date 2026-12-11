@@ -26,7 +26,7 @@ $cc = Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-clang.exe'
 if (-not (Test-Path $cc)) { throw "Missing $cc (unpack llvm-mingw ucrt-x86_64 release to mod\tools\llvm-mingw)" }
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()   # release version (mod\VERSION)
 $ErrorActionPreference = 'Continue'   # compiler warnings go to stderr
-& $cc -O2 -Wall -shared -s -static "-DFIFA98_VERSION_RAW=$version" -o (Join-Path $out 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 -lshlwapi 2>&1 | ForEach-Object { "$_" }
+& $cc -O2 -Wall -shared -s -static "-DFIFA98_VERSION_RAW=$version" -o (Join-Path $out 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 -lshlwapi -lshell32 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
 Install-Built (Join-Path $out 'fifa98net.dll') (Join-Path $game 'fifa98net.dll')

@@ -94,6 +94,20 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] **Shared cursor** (original note, solved by step 1 + lobby + Team Select): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
 - [x] Cursor checks done with lan2.ps1 + screenshots (2026-12-04)
 
+## TwoFly launcher (gamesdev-tracker, 2026-12-11)
+- [x] `--update-only`: update and exit, no window; exit 0 / 1 / 2 (full build or `-noupdate` = updates off); `version.txt` in My Games
+- [x] Logs always in `Documents\My Games\FIFA 98\logs` (`fifa98net.log`, `fifa98net-2.log`, `update.log`), also when `fifartwc.exe` runs on its own
+- [x] `-host lan|steam` (+ `-who all|friends`), `-join lan:<ip>` / `-join steam:<SteamID64 or lobby id>`, `-name <name>`: the DLL walks the game's own menus (Multiplayer, Host Game + Friendly, or the target's game + Join Game). Fallback: the normal game list after 20 s or 3 failed joins, reason in the log
+- [x] README: command line and the LAN discovery packet / Steam lobby keys for other programs
+- [x] Tested on the Windows PC (2026-12-11), `mod/test/cmdline.ps1` green: `--update-only` patch exit 0 / full exit 2,
+  no game process; `-host lan` + `-join lan:<LAN ip>` reach the lobby by themselves in 19 s (main menu reached
+  ~6 s after start, so `mainmenu` and the intro skip work; join on try 1). `-join` to an unreachable address lands
+  in the game list after 20 s with the reason in the log. `mod/test/lan2.ps1` (clicked by hand) still green
+- [x] Log line for `-name` showed an empty name (the game had not loaded it yet); the test now joins the adapter
+  with the default route instead of the first address (could be a Hyper-V switch)
+- [ ] `-join steam:` between two PCs (needs a second Steam account)
+- [ ] Not done: `-password` (FIFA 98 games have no password; accepted and ignored), team choice and half length from the command line
+
 ## Loose ends
 - [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)
 - [x] Unused files cleaned up (`dsound.dll.off`, `dsound.ini*`/`dsound.log`, `Fifartwc_safe.exe`, `_backup_*`; to the Recycle Bin 2026-12-04)
