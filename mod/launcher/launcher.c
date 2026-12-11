@@ -5,7 +5,16 @@
 // The launcher writes only the programs (exe, dlls, configs: a few MB) to a temporary run folder,
 // starts the game there and removes the folder afterwards. fifa98net.dll (in the game) reads all
 // other files straight from this exe or from the FIFA 98 folder (mod/net/vfs.c). Saves, options
-// and the log go to Documents\My Games\FIFA 98.
+// and the log go to Documents\My Games\FIFA 98 (logs in its "logs" folder).
+//
+// Command line (for players and for launchers such as TwoFly; see README "Command line"):
+//   -window                 play in a window
+//   -noupdate               no update check at this start
+//   --update-only           update (patch build), then exit: 0 up to date/updated, 1 failed, 2 updates off
+//   -host lan|steam         straight to a hosted game's lobby (-who all|friends: who may join over Steam)
+//   -join lan:<ip>          straight into the lobby of the game at that address
+//   -join steam:<id>        ... of a Steam host (account id or lobby id, SteamID64)
+//   -name <name>            player name for this session
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -21,9 +30,14 @@ static pak_footer g_ft;
 static pak_entry *g_ent;
 static char **g_name;
 
+static int g_update_only;                // --update-only: no windows, no message boxes, exit code
+static FILE *g_ulog;
+static void ulog(const char *fmt, ...);
+
 static void die(const char *fmt, ...)
 {
     char msg[1024]; va_list ap; va_start(ap, fmt); vsnprintf(msg, sizeof msg, fmt, ap); va_end(ap);
+    if (g_update_only) { ulog("update failed: %s", msg); ExitProcess(1); }
     MessageBoxA(NULL, msg, "FIFA 98", MB_ICONERROR | MB_OK);
     ExitProcess(1);
 }
@@ -145,7 +159,6 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
 #endif
 #define UPDATE_API L"/repos/patatties/fifa98-online/releases/latest"
 
-static FILE *g_ulog;
 static void ulog(const char *fmt, ...)
 {
     if (!g_ulog) return;
@@ -213,40 +226,46 @@ static int json_str(const char *from, const char *key, char *out, size_t n)
     return 1;
 }
 
-static void self_update(LPSTR cmd)
+enum { UPD_CURRENT, UPD_FAILED, UPD_OFF, UPD_UPDATED };
+static char g_new_version[32];
+
+static int self_update(LPSTR cmd, int noupdate)
 {
     char old[MAX_PATH]; snprintf(old, sizeof old, "%s.old", g_self);
     for (int k = 0; k < 10 && GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES && !DeleteFileA(old); k++) Sleep(200);
-    if (cmd && strstr(cmd, "-noupdate")) return;
+    if (noupdate) { ulog("updates off (-noupdate), version %s", FIFA98_VERSION); return UPD_OFF; }
 
     DWORD n = 0;
     char *json = (char *)https_get(L"https://api.github.com" UPDATE_API, &n, 2500);
-    if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return; }
+    if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return UPD_FAILED; }
     char tag[32] = "", url[1024] = "";
     const char *asset = strstr(json, "\"browser_download_url\"");
     for (; asset; asset = strstr(asset + 1, "\"browser_download_url\""))
         if (json_str(asset, "browser_download_url", url, sizeof url) && strstr(url, "/FIFA98.exe")) break;
     json_str(json, "tag_name", tag, sizeof tag);
     free(json);
-    if (!tag[0] || !asset || version_cmp(tag, FIFA98_VERSION) <= 0) { ulog("up to date (%s, latest %s)", FIFA98_VERSION, tag[0] ? tag : "?"); return; }
+    if (!tag[0]) { ulog("update check: unexpected answer, version %s", FIFA98_VERSION); return UPD_FAILED; }
+    if (!asset || version_cmp(tag, FIFA98_VERSION) <= 0) { ulog("up to date (%s, latest %s)", FIFA98_VERSION, tag); return UPD_CURRENT; }
 
     ulog("updating %s -> %s", FIFA98_VERSION, tag);
     wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
     uint8_t *exe = https_get(wurl, &n, 15000);
     pak_footer ft;
     if (!exe || n < 4096 || n > 64u << 20 || (memcpy(&ft, exe + n - sizeof ft, sizeof ft), memcmp(ft.magic, PAK_MAGIC, 8)) || ft.mode != PAK_PATCH) {
-        ulog("download failed or not a FIFA98.exe (%lu bytes)", (unsigned long)n); free(exe); return;
+        ulog("download failed or not a FIFA98.exe (%lu bytes)", (unsigned long)n); free(exe); return UPD_FAILED;
     }
     char neu[MAX_PATH]; snprintf(neu, sizeof neu, "%s.new", g_self);
     HANDLE f = CreateFileA(neu, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) { ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError()); free(exe); return; }
+    if (f == INVALID_HANDLE_VALUE) { ulog("cannot write next to FIFA98.exe (error %lu)", GetLastError()); free(exe); return UPD_FAILED; }
     DWORD w; WriteFile(f, exe, n, &w, NULL); CloseHandle(f); free(exe);
     if (w != n || !MoveFileExA(g_self, old, MOVEFILE_REPLACE_EXISTING) || !MoveFileExA(neu, g_self, MOVEFILE_REPLACE_EXISTING)) {
         ulog("could not swap in the new version (error %lu)", GetLastError());
         if (GetFileAttributesA(g_self) == INVALID_FILE_ATTRIBUTES) MoveFileA(old, g_self);
         DeleteFileA(neu);
-        return;
+        return UPD_FAILED;
     }
+    snprintf(g_new_version, sizeof g_new_version, "%s", tag[0] == 'v' ? tag + 1 : tag);
+    if (g_update_only) { ulog("updated to %s", tag); return UPD_UPDATED; }
     char line[MAX_PATH * 2]; snprintf(line, sizeof line, "\"%s\" %s", g_self, cmd ? cmd : "");
     STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi;
     if (CreateProcessA(g_self, line, NULL, NULL, FALSE, 0, NULL, g_dir, &si, &pi)) {
@@ -255,6 +274,30 @@ static void self_update(LPSTR cmd)
         ExitProcess(0);
     }
     ulog("could not start the new version (error %lu)", GetLastError());
+    return UPD_UPDATED;
+}
+
+// ---------------------------------------------------------------- command line
+
+// next token of a command line ("quoted text" allowed); returns NULL at the end
+static const char *next_arg(const char *s, char *out, size_t n, const char **start)
+{
+    while (*s == ' ' || *s == '\t') s++;
+    if (!*s) return NULL;
+    if (start) *start = s;
+    size_t k = 0; int q = 0;
+    for (; *s && (q || (*s != ' ' && *s != '\t')); s++) {
+        if (*s == '"') { q = !q; continue; }
+        if (k + 1 < n) out[k++] = *s;
+    }
+    out[k] = 0;
+    return s;
+}
+
+static int is_opt(const char *a, const char *name)    // "-name" or "--name"
+{
+    if (a[0] == '-' && a[1] == '-') a++;
+    return !_stricmp(a, name);
 }
 
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
@@ -268,16 +311,56 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     char docs[MAX_PATH];
     if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) != S_OK) die("Cannot find the Documents folder.");
     snprintf(g_saves, sizeof g_saves, "%s\\My Games\\FIFA 98", docs);
-    char probe[MAX_PATH]; snprintf(probe, sizeof probe, "%s\\x", g_saves); mkdirs(probe);
+    char logs[MAX_PATH]; snprintf(logs, sizeof logs, "%s\\logs", g_saves);
+    char probe[MAX_PATH]; snprintf(probe, sizeof probe, "%s\\x", logs); mkdirs(probe);
 
+    // launcher options are taken out; the rest goes to the game
+    char args[1024] = "", a[256];
+    int windowed = 0, noupdate = 0;
+    const char *host = NULL, *join = NULL, *who = NULL, *name = NULL;
+    static char v_host[64], v_join[128], v_who[16], v_name[128];
+    for (const char *s = cmd ? cmd : "", *at; (s = next_arg(s, a, sizeof a, &at)); ) {
+        char *val = NULL; size_t vn = 0;
+        if (is_opt(a, "-window")) windowed = 1;
+        else if (is_opt(a, "-noupdate")) noupdate = 1;
+        else if (is_opt(a, "-update-only")) g_update_only = 1;
+        else if (is_opt(a, "-host")) { val = v_host; vn = sizeof v_host; host = v_host; }
+        else if (is_opt(a, "-join")) { val = v_join; vn = sizeof v_join; join = v_join; }
+        else if (is_opt(a, "-who")) { val = v_who; vn = sizeof v_who; who = v_who; }
+        else if (is_opt(a, "-name")) { val = v_name; vn = sizeof v_name; name = v_name; }
+        else if (is_opt(a, "-password")) { static char pw[128]; val = pw; vn = sizeof pw; }   // FIFA 98 games have no password: ignored, never logged
+        else if (strlen(args) + (s - at) + 2 < sizeof args) { strncat(args, at, s - at); strcat(args, " "); }
+        if (val) {
+            const char *t = next_arg(s, val, vn, NULL);
+            if (t && val[0] != '-') s = t; else val[0] = 0;   // a missing value: the option is ignored
+        }
+    }
+
+    // version.txt: the version of this FIFA98.exe (read by launchers such as TwoFly)
+    char vf[MAX_PATH]; snprintf(vf, sizeof vf, "%s\\version.txt", g_saves);
+    FILE *vfile;
+
+    char lp[MAX_PATH]; snprintf(lp, sizeof lp, "%s\\update.log", logs);
     if (g_ft.mode == PAK_PATCH) {          // only the release (patch build) updates itself
-        char lp[MAX_PATH]; snprintf(lp, sizeof lp, "%s\\update.log", g_saves);
         g_ulog = fopen(lp, "a");
         CloseHandle(g_pak); g_pak = INVALID_HANDLE_VALUE;   // the exe may be renamed now
-        self_update(cmd);
+        int r = self_update(cmd, noupdate);
+        if (g_update_only) {
+            if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", r == UPD_UPDATED ? g_new_version : FIFA98_VERSION); fclose(vfile); }
+            ulog("--update-only: exit %d", r == UPD_UPDATED ? 0 : r);
+            if (g_ulog) fclose(g_ulog);
+            return r == UPD_UPDATED ? 0 : r;
+        }
         if (g_ulog) { fclose(g_ulog); g_ulog = NULL; }
         g_pak = CreateFileA(g_self, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    } else if (g_update_only) {            // the full build does not update itself
+        g_ulog = fopen(lp, "a");
+        ulog("--update-only: updates are off (full build, version %s), exit 2", FIFA98_VERSION);
+        if (g_ulog) fclose(g_ulog);
+        if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", FIFA98_VERSION); fclose(vfile); }
+        return 2;
     }
+    if ((vfile = fopen(vf, "w"))) { fprintf(vfile, "%s\n", FIFA98_VERSION); fclose(vfile); }
 
     char temp[MAX_PATH]; GetTempPathA(sizeof temp, temp);
     clean_old_runs(temp);
@@ -293,17 +376,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
     CloseHandle(g_pak);
 
-    // "-window": play in a window (dgVoodoo FullScreenMode = false); removed from the game's command line
-    char args[MAX_PATH] = "";
-    int windowed = 0;
-    for (const char *s = cmd ? cmd : ""; *s; ) {
-        while (*s == ' ') s++;
-        const char *e = s; while (*e && *e != ' ') e++;
-        if (e - s == 7 && !_strnicmp(s, "-window", 7)) windowed = 1;
-        else if (e - s == 9 && !_strnicmp(s, "-noupdate", 9)) { }   /* launcher option, not for the game */
-        else if (e > s && strlen(args) + (e - s) + 2 < sizeof args) { strncat(args, s, e - s); strcat(args, " "); }
-        s = e;
-    }
+    // "-window": play in a window (dgVoodoo FullScreenMode = false)
     if (windowed) {
         char conf[MAX_PATH]; snprintf(conf, sizeof conf, "%s\\dgVoodoo.conf", g_run);
         DWORD n; uint8_t *b = read_file(conf, &n);
@@ -322,8 +395,14 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     SetEnvironmentVariableA("FIFA98_RUN", g_run);
     SetEnvironmentVariableA("FIFA98_SAVES", g_saves);
     SetEnvironmentVariableA("FIFA98_DATA", g_ft.mode == PAK_PATCH ? g_dir : NULL);
+    SetEnvironmentVariableA("FIFA98_LOGS", logs);
+    // -host / -join / -who / -name: carried out by fifa98net.dll in the game's own menus
+    SetEnvironmentVariableA("FIFA98_HOST", host && *host ? host : NULL);
+    SetEnvironmentVariableA("FIFA98_JOIN", join && *join ? join : NULL);
+    SetEnvironmentVariableA("FIFA98_WHO", who && *who ? who : NULL);
+    SetEnvironmentVariableA("FIFA98_NAME", name && *name ? name : NULL);
 
-    char exe[MAX_PATH], line[MAX_PATH * 2];
+    char exe[MAX_PATH], line[MAX_PATH + sizeof args + 8];
     snprintf(exe, sizeof exe, "%s\\fifartwc.exe", g_run);
     snprintf(line, sizeof line, "\"%s\" %s", exe, args);
     STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi;

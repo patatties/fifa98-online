@@ -94,6 +94,15 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] **Shared cursor** (original note, solved by step 1 + lobby + Team Select): after connecting, one player's mouse moves the menu cursor on every PC (lockstep menus share all input). Wanted: everyone controls only his own side, no remote cursor visible. Investigate how menu input is merged/sent (window proc `RegisterClassA` at `00475F1A`), then: host drives match setup, each player only his own controller/team choice, remote cursor hidden
 - [x] Cursor checks done with lan2.ps1 + screenshots (2026-12-04)
 
+## TwoFly launcher (gamesdev-tracker, 2026-12-11)
+- [x] `--update-only`: update and exit, no window; exit 0 / 1 / 2 (full build or `-noupdate` = updates off); `version.txt` in My Games
+- [x] Logs always in `Documents\My Games\FIFA 98\logs` (`fifa98net.log`, `fifa98net-2.log`, `update.log`), also when `fifartwc.exe` runs on its own
+- [x] `-host lan|steam` (+ `-who all|friends`), `-join lan:<ip>` / `-join steam:<SteamID64 or lobby id>`, `-name <name>`: the DLL walks the game's own menus (Multiplayer, Host Game + Friendly, or the target's game + Join Game). Fallback: the normal game list after 20 s or 3 failed joins, reason in the log
+- [x] README: command line and the LAN discovery packet / Steam lobby keys for other programs
+- [ ] Test on the Windows PC: `mod/test/cmdline.ps1` (update-only both builds, host + join by themselves). Unverified until then: main menu screen name `mainmenu`, intro skip (space posted while no menu screen is active)
+- [ ] `-join steam:` between two PCs (needs a second Steam account)
+- [ ] Not done: `-password` (FIFA 98 games have no password; accepted and ignored), team choice and half length from the command line
+
 ## Loose ends
 - [x] Game speed: perfect on a modern PC (checked by the user 2026-12-04)
 - [x] Unused files cleaned up (`dsound.dll.off`, `dsound.ini*`/`dsound.log`, `Fifartwc_safe.exe`, `_backup_*`; to the Recycle Bin 2026-12-04)

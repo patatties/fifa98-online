@@ -10,6 +10,24 @@ logs or screenshots). The `.gitignore` is a whitelist.
 
 Read [goal.md](goal.md) and [to-do.md](to-do.md), then continue with the first open item.
 
+Then check the private tracker `patatties/gamesdev-tracker` for open issues with label `fifa98`:
+`gh api "repos/patatties/gamesdev-tracker/issues?labels=fifa98&state=open"`. Its README explains the workflow.
+
+## Requests from other projects (gamesdev-tracker)
+
+All tasks for Peter's games, including requests from other projects such as the TwoFly launcher (label `twofly`),
+are issues in `patatties/gamesdev-tracker`, one label per game. Ours is `fifa98`.
+
+- Pick up every open `fifa98` issue the usual way: add it to `to-do.md`, build, test, commit, push.
+- Release it through `mod\release.ps1` (the release step; it also runs `mod\release-full.ps1`).
+- Then close the issue with a short comment on what now works: the exact switch names, an example command line,
+  the version it shipped in, and anything that differs from the request. Partly done: say what is done and what is
+  left, and leave it open. Questions for the requesting project go in a comment on the issue.
+- Never paste personal data in the tracker (Steam IDs, names from logs or screenshots), even though it is private.
+
+Why: requests between projects stay internal, and the requesting project's agent reads the closing comment to
+update its side (TwoFly's game profiles follow what the games document there).
+
 ## Working rules (agreed with the user)
 
 - **to-do.md is the single list of open work.** Add every new problem or wish; mark finished items; update it in the same commit as the work.

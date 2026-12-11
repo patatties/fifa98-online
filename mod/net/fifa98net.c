@@ -15,6 +15,7 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <shlwapi.h>
+#include <shlobj.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -205,6 +206,28 @@ static int g_hosting;                       // this PC hosts (its SAP socket is 
 static uint8_t g_member[6]; static int g_has_member;
 static int net_players(void);
 
+// ---- -host / -join from the command line (FIFA98.exe sets FIFA98_HOST / FIFA98_JOIN, see auto_frame)
+enum { AUTO_OFF, AUTO_HOST, AUTO_JOIN };
+static struct {
+    int kind, stage, tries;
+    int steam;                      // join: target is a Steam host (else LAN)
+    int friends_only;               // host: friends-only Steam lobby
+    uint32_t ip;                    // join lan: the host's IPv4 address (network order)
+    uint64_t sid, lobby;            // join steam: host account / lobby (host looked up from the lobby data)
+    int filter;                     // join: only the target's game is listed
+    int found; DWORD found_at;      // join: the target answered "find games"
+    DWORD at, deadline;
+} g_auto;
+static int auto_is_target(const uint8_t *node);
+
+// 1 = drop this packet: while joining from the command line, only the target's game is listed
+static int auto_gate(const uint8_t *src, const uint8_t *d, int len)
+{
+    if (!g_auto.filter || len < 2 || d[0] != 0 || d[1] != 2) return 0;      // SAP answers/adverts only
+    if (!auto_is_target(src)) return 1;
+    if (!g_auto.found) { g_auto.found = 1; g_auto.found_at = GetTickCount(); logf("auto: the game of %s answered", nodestr(src)); }
+    return 0;
+}
 
 // 1 = drop this packet (host side only)
 static int host_gate(const uint8_t *src, uint16_t dst_sock, const uint8_t *d, int len)
@@ -228,6 +251,7 @@ static void deliver(const uint8_t *src_node, uint16_t src_sock, const uint8_t *d
     if (memcmp(dst_node, g_node, 6) && memcmp(dst_node, BCAST, 6)) return;
     trace("RECV", src_node, src_sock, dst_node, dst_sock, data, len);
     if (memcmp(src_node, g_node, 6) && host_gate(src_node, dst_sock, data, len)) return;
+    if (memcmp(src_node, g_node, 6) && auto_gate(src_node, data, len)) return;
     sap_answer(src_node, src_sock, dst_sock, data, len);
     for (int i = 0; i < MAX_SOCKS; i++) {
         vsock_t *v = &g_socks[i];
@@ -298,6 +322,10 @@ static void lan_send(const wirehdr_t *h, const uint8_t *data, int len)
         sendto(g_udp, (char *)buf, sizeof *h + len, 0, (struct sockaddr *)&b, sizeof b);
         b.sin_addr.s_addr = htonl(INADDR_LOOPBACK);       // other instances on this PC
         sendto(g_udp, (char *)buf, sizeof *h + len, 0, (struct sockaddr *)&b, sizeof b);
+        if (g_auto.kind == AUTO_JOIN && !g_auto.steam && g_auto.ip) {   // -join lan:<ip>: also a host outside our subnet
+            b.sin_addr.s_addr = g_auto.ip;
+            sendto(g_udp, (char *)buf, sizeof *h + len, 0, (struct sockaddr *)&b, sizeof b);
+        }
     } else {
         const struct sockaddr_in *to = peer_find(h->dst_node);
         if (to) sendto(g_udp, (char *)buf, sizeof *h + len, 0, (const struct sockaddr *)to, sizeof *to);
@@ -386,6 +414,7 @@ static struct {
     int (SAPI *NumLobbyMembers)(void *, uint64_t);
     int (SAPI *LobbyMemberLimit)(void *, uint64_t);
     bool (SAPI *SetLobbyJoinable)(void *, uint64_t, bool);
+    bool (SAPI *RequestLobbyData)(void *, uint64_t);
     void *(SAPI *NM)(void);
     int (SAPI *SendMessageToUser)(void *, const NetIdentity *, const void *, uint32_t, int, int);
     int (SAPI *ReceiveMessages)(void *, int, NetMessage **, int);
@@ -436,6 +465,7 @@ static int steam_init(void)
     SF(GetLobbyByIndex, "SteamAPI_ISteamMatchmaking_GetLobbyByIndex") SF(GetLobbyData, "SteamAPI_ISteamMatchmaking_GetLobbyData")
     SF(NumLobbyMembers, "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers") SF(LobbyMemberLimit, "SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit")
     SF(SetLobbyJoinable, "SteamAPI_ISteamMatchmaking_SetLobbyJoinable")
+    SF(RequestLobbyData, "SteamAPI_ISteamMatchmaking_RequestLobbyData")
     SF(NM, "SteamAPI_SteamNetworkingMessages_SteamAPI_v002")
     SF(SendMessageToUser, "SteamAPI_ISteamNetworkingMessages_SendMessageToUser")
     SF(ReceiveMessages, "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel")
@@ -597,6 +627,17 @@ static void steam_poll(void)
             st.SetLobbyData(st.mm, st.lobby, "players", v);
             st.SetLobbyJoinable(st.mm, st.lobby, n < MAX_PLAYERS);
             logf("Steam: lobby %s%s", v, n >= MAX_PLAYERS ? " (full, not listed)" : "");
+        }
+    }
+    // -join steam:<lobby id>: the host's account is in the lobby data ("host")
+    if (g_auto.kind == AUTO_JOIN && g_auto.steam && g_auto.lobby && !g_auto.sid) {
+        static DWORD asked;
+        if (!asked || now - asked >= 3000) { asked = now; st.RequestLobbyData(st.mm, g_auto.lobby); }
+        const char *host = st.GetLobbyData(st.mm, g_auto.lobby, "host");
+        if (host && *host) {
+            g_auto.sid = strtoull(host, NULL, 10);
+            logf("auto: lobby %llu belongs to %s", (unsigned long long)g_auto.lobby, st.FriendName(st.friends, g_auto.sid));
+            steam_add_target(g_auto.sid, "join target:");
         }
     }
     // looking for games (network open, not hosting): ask Steam for public games of this mod version
@@ -1180,10 +1221,158 @@ __attribute__((naked)) static void kick_click_thunk(void)
             "ret");
 }
 
+// ---- -host / -join from the command line
+// FIFA98.exe passes "-host lan|steam" (with "-who all|friends") or "-join lan:<ip>|steam:<id>" as
+// FIFA98_HOST / FIFA98_JOIN / FIFA98_WHO. We walk the game's own menus as a player would, with the
+// same clicks as mod/test/lan2.ps1: Multiplayer, then Host Game + Friendly, or the target's game + Join
+// Game. While joining, the game browser lists only the target's game (auto_gate). If the target does
+// not answer, or joining fails three times, the browser stays open with every game listed: the player
+// carries on by hand, and the log says why.
+#define AUTO_FIND_MS   20000            // join: wait this long for the target's game
+#define AUTO_JOIN_MS   6000             // join: wait this long for the lobby after Join Game
+enum { AS_MENU, AS_BROWSER, AS_MATCHSEL, AS_FIND, AS_SELECT, AS_JOIN, AS_WAIT_LOBBY, AS_DONE };
+
+// 127.x.x.x or one of this PC's own addresses
+static int ip_is_local(uint32_t ip)
+{
+    if ((ntohl(ip) >> 24) == 127) return 1;
+    char name[256]; struct hostent *he;
+    if (gethostname(name, sizeof name) || !(he = gethostbyname(name)) || he->h_length != 4) return 0;
+    for (int i = 0; he->h_addr_list[i]; i++) if (*(uint32_t *)he->h_addr_list[i] == ip) return 1;
+    return 0;
+}
+
+static int auto_is_target(const uint8_t *node)
+{
+    if (g_auto.steam) return g_auto.sid && st.ready && steam_find(node) == g_auto.sid;
+    const struct sockaddr_in *a = peer_find(node);
+    if (!a) return 0;
+    if (a->sin_addr.s_addr == g_auto.ip) return 1;
+    return ip_is_local(g_auto.ip) && ip_is_local(a->sin_addr.s_addr);   // a host on this PC (tests)
+}
+
+static void auto_give_up(const char *why)
+{
+    logf("auto: %s; the game list stays open, carry on by hand", why);
+    g_auto.filter = 0;
+    g_auto.stage = AS_DONE;
+}
+
+static void auto_init(void)
+{
+    char v[128];
+    if (GetEnvironmentVariableA("FIFA98_HOST", v, sizeof v)) {
+        g_auto.kind = AUTO_HOST;
+        char who[16] = "";
+        GetEnvironmentVariableA("FIFA98_WHO", who, sizeof who);
+        g_auto.friends_only = !_stricmp(who, "friends");
+        logf("auto: host (%s), open to %s", v, g_auto.friends_only ? "friends only" : "everyone");
+        if (_stricmp(v, "lan") && _stricmp(v, "steam")) logf("auto: unknown -host value \"%s\", hosting anyway", v);
+    } else if (GetEnvironmentVariableA("FIFA98_JOIN", v, sizeof v)) {
+        g_auto.kind = AUTO_JOIN;
+        if (!_strnicmp(v, "steam:", 6)) {
+            uint64_t id = strtoull(v + 6, NULL, 10);
+            g_auto.steam = 1;
+            if (((id >> 52) & 0xF) == 8) g_auto.lobby = id;    // account type 8 = chat (lobby)
+            else g_auto.sid = id;
+        } else {
+            const char *ip = !_strnicmp(v, "lan:", 4) ? v + 4 : v;
+            char host[64]; snprintf(host, sizeof host, "%s", ip);
+            char *colon = strchr(host, ':'); if (colon) *colon = 0;   // a port is not needed (always 21398)
+            g_auto.ip = inet_addr(host);
+            if (g_auto.ip == INADDR_NONE) {                          // a name instead of an address
+                WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
+                struct hostent *he = gethostbyname(host);
+                g_auto.ip = he && he->h_length == 4 ? *(uint32_t *)he->h_addr_list[0] : 0;
+            }
+        }
+        if (g_auto.steam ? !(g_auto.sid || g_auto.lobby) : !g_auto.ip) {
+            logf("auto: cannot read the -join target \"%s\"; opening the game list", v);
+            g_auto.kind = AUTO_JOIN; g_auto.stage = AS_MENU; g_auto.ip = 0; g_auto.steam = 0;
+            g_auto.deadline = 1;                                     // AS_FIND gives up at once
+        } else logf("auto: join %s", v);
+    }
+}
+
+// The intro videos run before the menus: skip them like the player would (space, a click).
+static DWORD WINAPI auto_intro_thread(void *arg)
+{
+    (void)arg;
+    for (int k = 0; k < 240 && !CUR_SCREEN; k++) {                  // at most 60 s
+        Sleep(250);
+        HWND w = NULL; EnumWindows(find_game_window, (LPARAM)&w);
+        if (!w || CUR_SCREEN) continue;
+        PostMessageA(w, WM_KEYDOWN, VK_SPACE, 1 | (MapVirtualKeyA(VK_SPACE, 0) << 16));
+        PostMessageA(w, WM_KEYUP, VK_SPACE, 1 | (MapVirtualKeyA(VK_SPACE, 0) << 16) | 0xC0000000u);
+    }
+    return 0;
+}
+
+static void auto_frame(void)                     // every menu frame (main thread), before flow_frame's click
+{
+    if (g_auto.kind == AUTO_OFF || g_auto.stage == AS_DONE || g_click.screen[0]) return;
+    DWORD now = GetTickCount();
+    if (g_auto.at && (int)(now - g_auto.at) < 0) return;
+    switch (g_auto.stage) {
+    case AS_MENU:                                // main menu: Multiplayer
+        if (!in_screen("mainmenu")) return;
+        logf("auto: main menu, opening Multiplayer");
+        plan_click("mainmenu", 140, 104, 0);
+        g_auto.stage = AS_BROWSER;
+        return;
+    case AS_BROWSER:                             // game browser
+        if (!in_screen("mncon")) return;
+        if (g_auto.kind == AUTO_HOST) {
+            NET_CHOICE = (uint8_t)(g_auto.friends_only && REG_COUNT >= 2 ? 1 : 0);   // 0 Everyone / LAN, 1 Friends only
+            logf("auto: Host Game");
+            plan_click("mncon", 448, 326, 0);     // Host Game -> Match Select (host_game_divert)
+            g_auto.stage = AS_MATCHSEL;
+        } else {
+            g_auto.filter = 1; g_auto.found = 0;
+            g_auto.deadline = g_auto.deadline == 1 ? now : now + AUTO_FIND_MS;
+            if (g_auto.steam && g_auto.sid) steam_add_target(g_auto.sid, "join target:");
+            if (g_auto.steam && !st.ready) { auto_give_up("Steam is not running"); return; }
+            g_auto.stage = AS_FIND;
+        }
+        return;
+    case AS_MATCHSEL:                            // Match Select: Friendly (the mod then hosts the game)
+        if (!in_screen("matchsel")) return;
+        logf("auto: Friendly");
+        plan_click("matchsel", 540, 142, 0);
+        g_auto.stage = AS_DONE;
+        return;
+    case AS_FIND:
+        if (!in_screen("mncon")) return;
+        if (g_auto.found && now - g_auto.found_at >= 1000) { g_auto.stage = AS_SELECT; return; }
+        if ((int)(now - g_auto.deadline) >= 0) auto_give_up("the game to join did not answer within 20 s");
+        return;
+    case AS_SELECT:                              // the only game in the list
+        if (!in_screen("mncon")) return;
+        plan_click("mncon", 210, 116, 0);
+        g_auto.at = now + 700; g_auto.stage = AS_JOIN;
+        return;
+    case AS_JOIN:
+        if (!in_screen("mncon")) return;
+        logf("auto: Join Game (try %d)", g_auto.tries + 1);
+        plan_click("mncon", 205, 326, 0);
+        g_auto.deadline = now + AUTO_JOIN_MS; g_auto.stage = AS_WAIT_LOBBY;
+        return;
+    case AS_WAIT_LOBBY:
+        if (in_lobby()) { logf("auto: in the lobby"); g_auto.filter = 0; g_auto.stage = AS_DONE; return; }
+        if ((int)(now - g_auto.deadline) < 0) return;
+        if (++g_auto.tries >= 3) { auto_give_up("joining failed 3 times"); return; }
+        logf("auto: no lobby yet, trying again");
+        if (in_screen("mncon")) plan_click("mncon", 465, 262, 0);   // OK of a possible error box
+        g_auto.at = now + 1000; g_auto.stage = AS_SELECT;
+        return;
+    }
+}
+
 static void flow_frame(void)                     // every menu frame (main thread)
 {
     browser_frame();
     lobby_invite_frame();
+    auto_frame();
     if (!g_click.screen[0]) return;
     char now[12]; cur_screen_name(now);
     if (strcmp(now, g_click.screen) || (g_click.net && !NET_GAME)) return;
@@ -1604,6 +1793,10 @@ static void save_player_name(const char *name)   // USER\network.dat, read by th
     if (f) { fwrite(buf, 1, sizeof buf, f); fclose(f); }
 }
 
+#define NAME_MAX_CHARS  20
+static int game_name(const WCHAR *w, int n, char *a);
+static int g_name_given;                         // -name on the command line: that name for this session
+
 static void choose_player_name(void)
 {
     char dat[MAX_PATH], ini[MAX_PATH], gen[NAME_SIZE] = "";
@@ -1624,6 +1817,17 @@ static void choose_player_name(void)
     (void)same_or_numbered;
 
 
+    {   // -name <name> (FIFA98_NAME): that name for this session
+        WCHAR w[128]; char a[NAME_MAX_CHARS + 1];
+        DWORD wn = GetEnvironmentVariableW(L"FIFA98_NAME", w, 128);
+        if (wn && wn < 128 && game_name(w, (int)wn, a)) {
+            save_player_name(a);
+            g_auto_name[0] = 0; g_name_given = 1;
+            logf("player name \"%s\" (command line)", a);
+            return;
+        }
+    }
+
     LARGE_INTEGER t; QueryPerformanceCounter(&t);
     uint32_t r = (uint32_t)t.QuadPart * 2654435761u ^ GetCurrentProcessId();
     const int n = sizeof STARS / sizeof STARS[0];
@@ -1640,21 +1844,31 @@ static void choose_player_name(void)
 // network menu opens and Steam is ready). A name the player typed is kept. The game font knows
 // Windows-1252 only: other characters are left out.
 #define PLAYER_NAME     ((char *)0x005E8F38)
-#define NAME_MAX_CHARS  20
-void use_steam_name(void)
+
+// a name the game font can show: Windows-1252 characters only, single spaces, at most 20 characters
+static int game_name(const WCHAR *w, int n, char *a)
 {
-    const char *u8 = st.PersonaName(st.friends);
-    if (!u8 || !*u8) return;
-    if (PLAYER_NAME[0] && strcmp(PLAYER_NAME, g_auto_name)) { logf("player name: typed name \"%s\" kept", PLAYER_NAME); return; }
-    WCHAR w[128]; char a[NAME_MAX_CHARS + 1]; int k = 0;
-    int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 128);
-    for (int i = 0; i < n - 1 && k < NAME_MAX_CHARS; i++) {
+    int k = 0;
+    for (int i = 0; i < n && w[i] && k < NAME_MAX_CHARS; i++) {
         char c; BOOL bad = FALSE;
         if (WideCharToMultiByte(1252, WC_NO_BEST_FIT_CHARS, &w[i], 1, &c, 1, NULL, &bad) == 1 && !bad && (unsigned char)c >= 32 && c != 127)
             if (c != ' ' || (k && a[k - 1] != ' ')) a[k++] = c;
     }
     while (k && a[k - 1] == ' ') k--;
     a[k] = 0;
+    return k;
+}
+
+
+void use_steam_name(void)
+{
+    const char *u8 = st.PersonaName(st.friends);
+    if (!u8 || !*u8) return;
+    if (g_name_given) { logf("player name: \"%s\" from the command line kept", PLAYER_NAME); return; }
+    if (PLAYER_NAME[0] && strcmp(PLAYER_NAME, g_auto_name)) { logf("player name: typed name \"%s\" kept", PLAYER_NAME); return; }
+    WCHAR w[128]; char a[NAME_MAX_CHARS + 1];
+    int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 128);
+    int k = game_name(w, n, a);
     if (!k) { logf("player name: Steam name \"%s\" has no usable characters, keeping \"%s\"", u8, PLAYER_NAME); return; }
     memset(PLAYER_NAME, 0, NAME_SIZE);
     memcpy(PLAYER_NAME, a, k);
@@ -1704,9 +1918,19 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         InitializeCriticalSection(&g_cs);
         // first instance logs to fifa98net.log, a second (test) instance to fifa98net-2.log
         HANDLE mx = CreateMutexA(NULL, FALSE, "fifa98net-log");
-        char logname[MAX_PATH];
-        game_path(logname, sizeof logname, GetLastError() == ERROR_ALREADY_EXISTS ? "USER\\fifa98net-2.log" : "USER\\fifa98net.log");
-        if (!getenv("FIFA98_SAVES")) snprintf(logname, sizeof logname, "%s", strstr(logname, "fifa98net"));   // game folder: next to the exe
+        // always in Documents\My Games\FIFA 98\logs (FIFA98.exe passes it; fifartwc.exe on its own: same place)
+        const char *file = GetLastError() == ERROR_ALREADY_EXISTS ? "fifa98net-2.log" : "fifa98net.log";
+        char logs[MAX_PATH] = "", logname[MAX_PATH];
+        if (!GetEnvironmentVariableA("FIFA98_LOGS", logs, sizeof logs)) {
+            char docs[MAX_PATH];
+            if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) == S_OK) {
+                snprintf(logs, sizeof logs, "%s\\My Games", docs); CreateDirectoryA(logs, NULL);
+                snprintf(logs, sizeof logs, "%s\\My Games\\FIFA 98", docs); CreateDirectoryA(logs, NULL);
+                snprintf(logs, sizeof logs, "%s\\My Games\\FIFA 98\\logs", docs);
+            }
+        }
+        if (logs[0]) { CreateDirectoryA(logs, NULL); snprintf(logname, sizeof logname, "%s\\%s", logs, file); }
+        else game_path(logname, sizeof logname, file);              // no Documents folder: next to the exe
         g_log = fopen(logname, "w");
         (void)mx;
         logf("fifa98net loaded");
@@ -1721,6 +1945,8 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         install();
         quiet_install();
         choose_player_name();
+        auto_init();
+        if (g_auto.kind != AUTO_OFF) CloseHandle(CreateThread(NULL, 0, auto_intro_thread, NULL, 0, NULL));
     }
     return TRUE;
 }
