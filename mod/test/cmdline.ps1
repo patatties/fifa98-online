@@ -34,15 +34,18 @@ $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.Net
 if (-not $ip) { $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress }
 
 G 0 stop | Out-Null
+# a log of an earlier run would make the check below pass without a join
+$log2 = Join-Path $logs 'fifa98net-2.log'
+Remove-Item $log2 -ErrorAction SilentlyContinue
 $env:FIFA98_HOST = 'lan'; $env:FIFA98_NAME = 'Host Test'
 G 0 start
 Remove-Item Env:FIFA98_HOST, Env:FIFA98_NAME
 Start-Sleep 20
+if (-not (Get-Process fifartwc -ErrorAction SilentlyContinue)) { $fail++; 'FAIL host/join: the host is not running 20 s after its start'; exit $fail }
 $env:FIFA98_JOIN = "lan:$ip"; $env:FIFA98_NAME = 'Join Test'
 G 1 start
 Remove-Item Env:FIFA98_JOIN, Env:FIFA98_NAME
 
-$log2 = Join-Path $logs 'fifa98net-2.log'
 $sw = [Diagnostics.Stopwatch]::StartNew(); $joined = $false
 while ($sw.Elapsed.TotalSeconds -lt $timeout -and -not $joined) {
     Start-Sleep 2
