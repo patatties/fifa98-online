@@ -1,5 +1,6 @@
 # Command line options of FIFA98.exe (tracker issue: TwoFly), on this PC:
 #  1. --update-only on dist\patch and dist\full: exit code, no game process, version.txt, logs\update.log
+#     (the update itself against a fake GitHub: mod\test\update-test.ps1)
 #  2. -host / -join: A (top) hosts by itself, B (below) joins by itself; nothing is clicked by this script.
 #     The game gets the options as FIFA98_HOST / FIFA98_JOIN / FIFA98_NAME (what FIFA98.exe passes on).
 # Pass: B's log says "auto: in the lobby" within 90 s. Screenshots in %TEMP%\fifa98-shots.
@@ -17,7 +18,7 @@ foreach ($kind in 'patch', 'full') {
     $before = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
     $p = Start-Process $exe -ArgumentList '--update-only' -PassThru -Wait
     $after = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
-    $want = if ($kind -eq 'full') { 2 } else { 0 }
+    $want = 0   # both builds update themselves (exit 2 only when updates are off)
     $line = (Get-Content (Join-Path $logs 'update.log') -Tail 1)
     $ok = $p.ExitCode -eq $want -and $after -eq $before
     if (-not $ok) { $fail++ }
@@ -33,15 +34,18 @@ $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.Net
 if (-not $ip) { $ip = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1).IPAddress }
 
 G 0 stop | Out-Null
+# a log of an earlier run would make the check below pass without a join
+$log2 = Join-Path $logs 'fifa98net-2.log'
+Remove-Item $log2 -ErrorAction SilentlyContinue
 $env:FIFA98_HOST = 'lan'; $env:FIFA98_NAME = 'Host Test'
 G 0 start
 Remove-Item Env:FIFA98_HOST, Env:FIFA98_NAME
 Start-Sleep 20
+if (-not (Get-Process fifartwc -ErrorAction SilentlyContinue)) { $fail++; 'FAIL host/join: the host is not running 20 s after its start'; exit $fail }
 $env:FIFA98_JOIN = "lan:$ip"; $env:FIFA98_NAME = 'Join Test'
 G 1 start
 Remove-Item Env:FIFA98_JOIN, Env:FIFA98_NAME
 
-$log2 = Join-Path $logs 'fifa98net-2.log'
 $sw = [Diagnostics.Stopwatch]::StartNew(); $joined = $false
 while ($sw.Elapsed.TotalSeconds -lt $timeout -and -not $joined) {
     Start-Sleep 2
