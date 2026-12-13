@@ -28,6 +28,17 @@ are issues in `patatties/gamesdev-tracker`, one label per game. Ours is `fifa98`
 Why: requests between projects stay internal, and the requesting project's agent reads the closing comment to
 update its side (TwoFly's game profiles follow what the games document there).
 
+## Release notes (gamesdev-tracker #22)
+
+TwoFly shows each GitHub release's notes as **What's new** on the game's card, as plain text. So for every release:
+
+- English, and it starts with what changed for the player, grouped as `New:`, `Changed:`, `Fixed:` with one short
+  `- ` line per change. No Markdown headings, bold, pictures or links that the reader must open.
+- Build details, commit hashes and install steps come after that, or go in the README.
+- Pass the notes with `-NotesFile` (or `-Notes`) to `mod\release.ps1`; it refuses a release without notes.
+- Fixing old notes: change only the text (never tags, assets or the latest/pre-release state), and only what the
+  commits clearly show.
+
 ## Working rules (agreed with the user)
 
 - **to-do.md is the single list of open work.** Add every new problem or wish; mark finished items; update it in the same commit as the work.
