@@ -1,11 +1,14 @@
 # Publishes a release: builds everything and uploads dist\patch\FIFA98.exe as GitHub release v<mod\VERSION>.
 # Players' FIFA98.exe updates itself to the latest release at its next start.
 #   .\mod\release.ps1 -Notes "What changed"      (bump mod\VERSION first; an existing tag is refused)
+# Notes are required (TwoFly shows them as "What's new"): English, plain text, starting with what changed for the
+# player, one "- " line per change under "New:", "Changed:", "Fixed:". See CLAUDE.md, "Release notes".
 param([string]$Notes = '', [string]$NotesFile = '')
 $ErrorActionPreference = 'Stop'
 $game = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $tag = "v$version"
+if (-not $Notes -and -not $NotesFile) { throw 'Give the release notes (-NotesFile or -Notes): what changed for the player, see CLAUDE.md' }
 
 $ErrorActionPreference = 'Continue'
 & gh release view $tag --repo patatties/fifa98-online 2>&1 | Out-Null
@@ -18,7 +21,7 @@ if (git -C $game status --porcelain) { throw 'Commit your changes first (the rel
 $exe = Join-Path $game 'dist\patch\FIFA98.exe'
 
 $ghArgs = @('release', 'create', $tag, $exe, '--repo', 'patatties/fifa98-online', '--title', "FIFA 98 Online $version")
-if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) } elseif ($Notes) { $ghArgs += @('--notes', $Notes) } else { $ghArgs += '--generate-notes' }
+if ($NotesFile) { $ghArgs += @('--notes-file', $NotesFile) } else { $ghArgs += @('--notes', $Notes) }
 & gh @ghArgs
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
 Write-Host "released $tag"
