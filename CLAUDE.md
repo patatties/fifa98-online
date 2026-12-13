@@ -6,12 +6,30 @@ The user talks to you in Dutch. Answer in Dutch. Code, comments, commits and doc
 **This repo is PUBLIC.** Never commit EA's game files, a full build, or personal data (Steam IDs, names from
 logs or screenshots). The `.gitignore` is a whitelist.
 
+## Workplace (W:\GamesDev\AGENTS.md)
+
+The base rules for every game are in `W:\GamesDev\AGENTS.md`; read and follow them. They win over this file where
+the two differ. This game's fixed name is `fifa-98` (see `W:\GamesDev\GAMES.md`). Work only in:
+
+- `W:\GamesDev\fifa-98\mod\`: this repo (`patatties/fifa98-online`, not renamed for now: the v0.4.0 updaters
+  look for that name).
+- `W:\GamesDev\fifa-98\work\`: never in git. `work\game\` is the game install the build reads and patches
+  (`fifartwc_origineel.exe`, `_original\`, EA's data); `work\dist\full` and `work\dist\patch` hold the builds.
+  `mod\paths.ps1` sets these paths for every script (`$env:FIFA98_GAME` overrides the game folder).
+- `W:\GamesDev\fifa-98\repack\`: empty for now; the full build still lives in this repo.
+- The full build goes to `OneDrive\Games\Games\FIFA98.exe`, nowhere else. State goes to
+  `Documents\My Games\FIFA 98\`.
+
+Never create other folders for this game (no copies on `F:\`, loose in `W:\` or in OneDrive). Variants are branches.
+
 ## Start of every session
 
 Read [goal.md](goal.md) and [to-do.md](to-do.md), then continue with the first open item.
 
-Then check the private tracker `patatties/gamesdev-tracker` for open issues with label `fifa98`:
-`gh api "repos/patatties/gamesdev-tracker/issues?labels=fifa98&state=open"`. Its README explains the workflow.
+Then check the private tracker `patatties/gamesdev-tracker` for open issues with label `game:fifa-98` or the older
+label `fifa98`: `gh api "repos/patatties/gamesdev-tracker/issues?labels=game:fifa-98&state=open"` (and the same with
+`fifa98`). Its README explains the workflow. Requests from TwoFly carry `from:twofly`; requests to TwoFly get
+`for:twofly` (template in `W:\GamesDev\AGENTS.md` 4b).
 
 ## Requests from other projects (gamesdev-tracker)
 
@@ -43,10 +61,11 @@ TwoFly shows each GitHub release's notes as **What's new** on the game's card, a
 
 - **to-do.md is the single list of open work.** Add every new problem or wish; mark finished items; update it in the same commit as the work.
 - **Commit and push** after each piece of work.
-- **After every change, rebuild both deliverables** with `mod\build.ps1`: `dist\full\FIFA98.exe` and `dist\patch\FIFA98.exe`. The user tests with them.
+- **After every change, rebuild both deliverables** with `mod\build.ps1`: `work\dist\full\FIFA98.exe` and `work\dist\patch\FIFA98.exe`. The user tests with them.
 - **Full build** (`dist\full\FIFA98.exe`, the whole game in one exe): after every committed change, run `mod\release-full.ps1` without asking. It puts the exe in:
   - the GitHub repo `patatties/full-games`, release `fifa98`. That repo stays **private forever**;
-  - the user's personal OneDrive folder `Full-games` (`C:\Users\patatties\OneDrive\Full-games`).
+  - `OneDrive\Games\Games\FIFA98.exe`, next to the user's other games (found through `$env:OneDriveCommercial`,
+    else the personal OneDrive).
 
   `mod\release.ps1`, the public patch release, runs it at the end too. The full build never goes anywhere public.
   Why: the user plays this exe and takes it to LAN parties, but EA's files must not be shared publicly.

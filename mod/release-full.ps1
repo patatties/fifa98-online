@@ -3,7 +3,7 @@
 #   .\mod\release-full.ps1          (commit first: the release notes name the commit)
 param([switch]$NoBuild)
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $target = 'patatties/full-games'
 $tag = 'fifa98'
 
@@ -12,7 +12,7 @@ if ($vis -ne 'PRIVATE') { throw "$target is $vis, not PRIVATE: not uploading" }
 if (git -C $repo status --porcelain) { throw 'Commit your changes first' }
 
 if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build.ps1') }
-$exe = Join-Path $repo 'dist\full\FIFA98.exe'
+$exe = Join-Path $Dist 'full\FIFA98.exe'
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $commit = git -C $repo rev-parse --short HEAD
 $notes = "FIFA 98 $version (fifa98-online $commit), built $(Get-Date -Format 'yyyy-MM-dd HH:mm'). Whole game in one exe: start it, saves in Documents\My Games\FIFA 98."
@@ -31,9 +31,11 @@ if ($exists) {
 }
 "uploaded FIFA98.exe $version ($commit) to $target release '$tag'"
 
-# and a copy in the user's OneDrive (Personal) folder Full-games
-$od = if ($env:OneDriveConsumer) { $env:OneDriveConsumer } else { Join-Path $env:USERPROFILE 'OneDrive' }
-$dest = Join-Path $od 'Full-games'
+# and a copy next to the other games in OneDrive\Games\Games (W:\GamesDev\AGENTS.md 3.1); one exe, so loose in that folder
+$od = @($env:OneDriveCommercial, $env:OneDriveConsumer, $env:OneDrive, (Join-Path $env:USERPROFILE 'OneDrive')) |
+    Where-Object { $_ -and (Test-Path (Join-Path $_ 'Games\Games')) } | Select-Object -First 1
+if (-not $od) { throw 'OneDrive\Games\Games not found' }
+$dest = Join-Path $od 'Games\Games'
 New-Item -ItemType Directory -Force $dest | Out-Null
 $target = Join-Path $dest (Split-Path -Leaf $exe)
 Get-ChildItem $dest -Filter '*.old-*' -ErrorAction SilentlyContinue | Remove-Item -ErrorAction SilentlyContinue   # left by earlier runs

@@ -6,14 +6,14 @@
 # Pass: B's log says "auto: in the lobby" within 90 s. Screenshots in %TEMP%\fifa98-shots.
 param([int]$timeout = 90)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $s = Join-Path $PSScriptRoot 'fifa.ps1'
 $logs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FIFA 98\logs'
 $fail = 0
 
 # ---- 1. --update-only
 foreach ($kind in 'patch', 'full') {
-    $exe = Join-Path $root "dist\$kind\FIFA98.exe"
+    $exe = Join-Path $Dist "$kind\FIFA98.exe"
     if (-not (Test-Path $exe)) { "SKIP update-only ($kind): $exe missing"; continue }
     $before = @(Get-Process fifartwc -ErrorAction SilentlyContinue).Count
     $p = Start-Process $exe -ArgumentList '--update-only' -PassThru -Wait

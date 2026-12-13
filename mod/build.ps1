@@ -1,7 +1,7 @@
 ﻿# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch,
 # and fifa98net.dll (LAN/Steam transports) from mod\net with the portable llvm-mingw in mod\tools\llvm-mingw.
 $ErrorActionPreference = 'Stop'
-$game = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $orig = Join-Path $game 'fifartwc_origineel.exe'
 if (-not (Test-Path $orig)) { throw "Missing $orig (keep an untouched copy of the original fifartwc.exe there)" }
 
@@ -107,7 +107,7 @@ $m += "diff|FEPACK\MODNET.ALL|$(Join-Path $game '_original\FEPACK\MODNET.ALL')|$
 $manPatch = Join-Path $launcherDir 'build\patch.manifest'; Set-Content $manPatch $m -Encoding utf8
 
 foreach ($kind in 'full', 'patch') {
-    $outDir = Join-Path $game "dist\$kind"; New-Item -ItemType Directory -Force $outDir | Out-Null
+    $outDir = Join-Path $Dist $kind; New-Item -ItemType Directory -Force $outDir | Out-Null
     & (Join-Path $tool 'bin\out\petool.exe') pack $launcherExe (Join-Path $outDir 'FIFA98.exe') $kind (Join-Path $launcherDir "build\$kind.manifest")
     if ($LASTEXITCODE -ne 0) { throw "pack $kind failed" }
 }

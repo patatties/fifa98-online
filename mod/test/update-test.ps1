@@ -9,14 +9,14 @@
 # Needs dist\full and dist\patch from mod\build.ps1. Works on copies in %TEMP%\fifa98-update-test.
 param([int]$port = 47198, [switch]$NoGame)
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $work = Join-Path $env:TEMP 'fifa98-update-test'
 $saves = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\FIFA 98'
 $log = Join-Path $saves 'logs\update.log'
 $fail = 0
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what"; $script:fail++ } }
 
-$full = Join-Path $root 'dist\full\FIFA98.exe'; $patch = Join-Path $root 'dist\patch\FIFA98.exe'
+$full = Join-Path $Dist 'full\FIFA98.exe'; $patch = Join-Path $Dist 'patch\FIFA98.exe'
 foreach ($f in $full, $patch) { if (-not (Test-Path $f)) { throw "$f missing: run mod\build.ps1 first" } }
 Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$work\full", "$work\patch", "$work\www" | Out-Null

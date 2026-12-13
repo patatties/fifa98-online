@@ -3,7 +3,7 @@
 #   FIFA98_QUIET=1: the window never takes the focus, the mouse or the keyboard of the person at the PC
 # - input goes to the game window as window messages: the user's real mouse cursor is never moved
 param([string]$cmd, [Parameter(ValueFromRemainingArguments)]$rest)
-$game = 'F:\GAMES\FIFA 98'
+. (Join-Path (Split-Path -Parent $PSScriptRoot) 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $conf = Join-Path $game 'dgVoodoo.conf'
 $shots = Join-Path $env:TEMP 'fifa98-shots'
 New-Item -ItemType Directory -Force $shots | Out-Null

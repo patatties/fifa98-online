@@ -168,6 +168,10 @@ This builds the patched exe, `fifa98net.dll`, the menu texts and title, and both
 
 `dist\` and `mod\build\` are not in git.
 
+The game folder is the repo root (clone the repo into your FIFA 98 folder). Alternatively keep the repo apart and
+the game in `..\work\game` next to it; the builds then go to `..\work\dist`. `$env:FIFA98_GAME` points the scripts at
+any other game folder (see `mod\paths.ps1`).
+
 ### Releasing
 
 Raise the version in `mod\VERSION`, commit, then:
