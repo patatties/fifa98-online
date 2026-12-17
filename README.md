@@ -19,10 +19,13 @@ your friend finds it in the list and joins. No IPX tools, no port forwarding, no
   or in a window with `FIFA98.exe -window`. The game renders 640x480 (4:3); on 16:9, 21:9 and 32:9 screens
   dgVoodoo scales it with the aspect ratio kept (pillarboxed on ultrawide, never stretched), so the picture is
   correct but fills the screen height only.
+- **Smooth at your screen's refresh:** the frame rate follows the monitor the game window is on (60 Hz, 100 Hz, 144 Hz, ...)
+  instead of running uncapped at about 2000 fps. Move the window to another monitor or change the refresh rate while
+  playing, and the limit follows.
 - **Clean sound**: the echo and crackle of the old sound engine are gone (DSOAL / OpenAL Soft).
 - **Alt+Tab and the Windows key work** again, and the mouse is free when you switch to another window.
 - **Your progress stays yours:** names, options and saves live in `Documents\My Games\FIFA 98`.
-- **Version at a glance:** the main menu shows the mod version in small letters (`mod v0.4.2`) next to the
+- **Version at a glance:** the main menu shows the mod version in small letters (`mod v0.4.3`) next to the
   EA SPORTS logo, for troubleshooting and testing.
 
 **Multiplayer in the game itself**

@@ -24,6 +24,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <ctype.h>
+#include <mmsystem.h>
 
 // ---------------------------------------------------------------- game addresses
 
@@ -1673,6 +1674,150 @@ static void quiet_install(void)
     logf("quiet test mode: no fullscreen, no focus, no keyboard/mouse capture");
 }
 
+// ---------------------------------------------------------------- frame rate limit
+// The game renders as fast as it can (~2000 fps) through Glide/dgVoodoo. The display refresh of the
+// monitor the game window is on is the wanted frame rate (100 Hz primary / 144 Hz secondary, 60 Hz on
+// many screens). The game asks Glide for _grBufferSwap@4 once at startup through GetProcAddress; we
+// hand it our wrapper, which calls dgVoodoo's swap and then waits for the next frame deadline.
+// Every 500 ms we look at the monitor under the game window (MonitorFromWindow -> EnumDisplaySettings),
+// so dragging the window to another monitor or a refresh change is followed while the game runs.
+// Test hooks: FIFA98_REFRESH=<hz> (0 = unlimited) or <saves>\refresh.txt with a number; FIFA98_FPSLOG=1
+// logs the measured fps once a second.
+
+#define IAT_GETPROCADDRESS      0x0053F4E8
+
+typedef void (__stdcall *gr_swap_fn)(int);
+
+static gr_swap_fn g_swap_orig;
+static LARGE_INTEGER g_qpf;
+static int g_lim_hz;                     // target in Hz, 0 = unlimited
+static char g_lim_desc[128];             // monitor / override description
+static DWORD g_lim_probe_at;
+static double g_deadline;
+static int g_have_deadline;
+static int g_fps_log, g_fps_log_init;
+static uint64_t g_frames, g_stat_frames0;
+static double g_stat_t0, g_last_frame_t, g_act_t;
+static int g_act_n;
+static char g_saves_dir[MAX_PATH];
+static int g_limiter_cs_ok;
+
+static int env_int(const char *name, int *val)
+{
+    char b[32];
+    if (!GetEnvironmentVariableA(name, b, sizeof b) || !b[0]) return 0;
+    *val = atoi(b);
+    return 1;
+}
+
+static int clamp_hz(int hz) { return hz >= 24 && hz <= 500 ? hz : 0; }
+
+static double qpc_sec(void)
+{
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    return (double)t.QuadPart / (double)g_qpf.QuadPart;
+}
+
+static void probe_fps_target(int force)
+{
+    DWORD now = GetTickCount();
+    if (!force && now - g_lim_probe_at < 500) return;
+    g_lim_probe_at = now;
+    int hz = 0; char desc[128] = "";
+    int ov;
+    if (env_int("FIFA98_REFRESH", &ov)) {
+        hz = ov > 0 ? clamp_hz(ov) : 0;
+        snprintf(desc, sizeof desc, "test override FIFA98_REFRESH=%d", ov);
+    } else {
+        char path[MAX_PATH]; FILE *f = NULL;
+        if (g_saves_dir[0]) { snprintf(path, sizeof path, "%s\\refresh.txt", g_saves_dir); f = fopen(path, "r"); }
+        if (f) {
+            int v = 0;
+            if (fscanf(f, "%d", &v) == 1) { hz = v > 0 ? clamp_hz(v) : 0; snprintf(desc, sizeof desc, "test override refresh.txt=%d", v); }
+            fclose(f);
+        } else {
+            HWND w = NULL; EnumWindows(find_game_window, (LPARAM)&w);
+            HMONITOR hm = w ? MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) : NULL;
+            if (!hm) { POINT pt = { 0, 0 }; hm = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY); }
+            MONITORINFOEXA mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
+            DEVMODEA dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm;
+            if (hm && GetMonitorInfoA(hm, (MONITORINFO *)&mi) && EnumDisplaySettingsA(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) {
+                hz = clamp_hz((int)dm.dmDisplayFrequency);
+                snprintf(desc, sizeof desc, "%s %lux%lu @ %lu Hz", mi.szDevice,
+                         (unsigned long)dm.dmPelsWidth, (unsigned long)dm.dmPelsHeight, (unsigned long)dm.dmDisplayFrequency);
+            }
+        }
+    }
+    if (hz != g_lim_hz || strcmp(desc, g_lim_desc)) {
+        int prev = g_lim_hz;
+        g_lim_hz = hz; snprintf(g_lim_desc, sizeof g_lim_desc, "%s", desc);
+        if (hz) logf("fps limit: %d fps (%s)%s", hz, desc, prev && prev != hz ? " [changed]" : "");
+        else logf("fps limit: off (unlimited) (%s)", desc[0] ? desc : "no monitor info");
+        g_have_deadline = 0;
+    }
+}
+
+static void __stdcall my_grBufferSwap(int swap_interval)
+{
+    LARGE_INTEGER ta, tb;
+    QueryPerformanceCounter(&ta);
+    g_swap_orig(swap_interval);
+    QueryPerformanceCounter(&tb);
+    double now = (double)tb.QuadPart / (double)g_qpf.QuadPart;
+    double swap_dur = (double)(tb.QuadPart - ta.QuadPart) / (double)g_qpf.QuadPart;
+    g_frames++;
+    // rate while frames are actually being produced (idle gaps between event-driven menu redraws excluded)
+    if (g_last_frame_t > 0) { double dt = now - g_last_frame_t; if (dt > 0 && dt < 0.25) { g_act_t += dt; g_act_n++; } }
+    g_last_frame_t = now;
+    if (!g_fps_log_init) {
+        char b[8]; g_fps_log_init = 1;
+        if (GetEnvironmentVariableA("FIFA98_FPSLOG", b, sizeof b)) g_fps_log = atoi(b);
+    }
+    probe_fps_target(0);
+    if (g_fps_log) {
+        if (!g_stat_t0) { g_stat_t0 = now; g_stat_frames0 = g_frames; }
+        else if (now - g_stat_t0 >= 1.0) {
+            double el = now - g_stat_t0;
+            double act = g_act_n ? g_act_n / g_act_t : 0;
+            char scr[16] = "?";
+            const uint8_t *sp = (const uint8_t *)CUR_SCREEN;
+            if (sp && !IsBadReadPtr(sp + 4, 12)) { memcpy(scr, sp + 4, 12); scr[12] = 0; }
+            logf("fps: active %.1f, frames %llu in %.2f s (target %d, %s, screen %s)",
+                 act, (unsigned long long)(g_frames - g_stat_frames0), el, g_lim_hz,
+                 g_lim_desc[0] ? g_lim_desc : "?", scr);
+            g_stat_t0 = now; g_stat_frames0 = g_frames; g_act_t = 0; g_act_n = 0;
+        }
+    }
+    if (!g_lim_hz) { g_have_deadline = 0; return; }
+    double period = 1.0 / g_lim_hz;
+    if (!g_have_deadline) { g_deadline = now + period; g_have_deadline = 1; }
+    else g_deadline += period;
+    if (swap_dur >= period * 0.9) { g_deadline = now; return; }   // dgVoodoo/vsync already paced this frame
+    if (now - g_deadline > period) g_deadline = now + period;
+    for (;;) {
+        double rem = g_deadline - qpc_sec();
+        if (rem <= 0) break;
+        if (rem > 0.0025) Sleep((DWORD)((rem - 0.0015) * 1000.0));
+        else Sleep(0);
+    }
+}
+
+static FARPROC WINAPI my_GetProcAddress(HMODULE m, LPCSTR name)
+{
+    FARPROC p = GetProcAddress(m, name);
+    if (p && name && (!_stricmp(name, "_grBufferSwap@4") || !_stricmp(name, "grBufferSwap"))) {
+        if (!g_limiter_cs_ok) {
+            g_limiter_cs_ok = 1;
+            QueryPerformanceFrequency(&g_qpf);
+            timeBeginPeriod(1);
+            logf("fps limit: grBufferSwap hooked (follows the refresh of the game's monitor)");
+        }
+        g_swap_orig = (gr_swap_fn)p;
+        return (FARPROC)my_grBufferSwap;
+    }
+    return p;
+}
+
 static void install(void)
 {
     static const uint8_t expect[5] = { 0xE8, 0x24, 0xC8, 0x07, 0x00 };
@@ -1696,6 +1841,7 @@ static void install(void)
     patch_iat(IAT_REGISTERCLASSA, (void *)my_RegisterClassA);
     patch_iat(IAT_UNHOOKWINDOWSHOOKEX, (void *)my_UnhookWindowsHookEx);
     patch_iat(IAT_SETCURSORPOS, (void *)my_SetCursorPos);
+    patch_iat(IAT_GETPROCADDRESS, (void *)my_GetProcAddress);
     patch_call(CALL_DRAW_CURSOR, (void *)draw_cursor_thunk, 0x004436A0);
     patch_call(CALL_DRAW_CURSOR2, (void *)draw_cursor2_thunk, 0x004436F0);
     patch_call(HOST_GAME_CALL, (void *)host_game_thunk, 0x0044AB60);
@@ -1926,6 +2072,11 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         // always in Documents\My Games\FIFA 98\logs (FIFA98.exe passes it; fifartwc.exe on its own: same place)
         const char *file = GetLastError() == ERROR_ALREADY_EXISTS ? "fifa98net-2.log" : "fifa98net.log";
         char logs[MAX_PATH] = "", logname[MAX_PATH];
+        if (!GetEnvironmentVariableA("FIFA98_SAVES", g_saves_dir, sizeof g_saves_dir)) {
+            char docs[MAX_PATH];
+            if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) == S_OK)
+                snprintf(g_saves_dir, sizeof g_saves_dir, "%s\\My Games\\FIFA 98", docs);
+        }
         if (!GetEnvironmentVariableA("FIFA98_LOGS", logs, sizeof logs)) {
             char docs[MAX_PATH];
             if (SHGetFolderPathA(NULL, CSIDL_PERSONAL | CSIDL_FLAG_CREATE, NULL, 0, docs) == S_OK) {

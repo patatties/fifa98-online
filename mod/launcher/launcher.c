@@ -551,6 +551,40 @@ static int is_opt(const char *a, const char *name)    // "-name" or "--name"
     return !_stricmp(a, name);
 }
 
+// set "Key = value" in a small config text (line based); returns the (re)allocated buffer
+static char *conf_set_value(char *t, DWORD *n, const char *key, const char *val)
+{
+    size_t klen = strlen(key), vlen = strlen(val);
+    char *p = t;
+    while (p && *p) {
+        char *line = p;
+        while (*line == ' ' || *line == '\t') line++;
+        if (!_strnicmp(line, key, klen) && (line[klen] == ' ' || line[klen] == '\t' || line[klen] == '=')) {
+            char *q = line + klen;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == '=') {
+                q++;
+                while (*q == ' ' || *q == '\t') q++;
+                char *e = q; while (*e && *e != '\r' && *e != '\n') e++;
+                size_t oldlen = (size_t)(e - q);
+                if (oldlen != vlen || memcmp(q, val, vlen)) {
+                    size_t off = (size_t)(q - t), tail = *n - (size_t)(e - t);
+                    char *nt = realloc(t, *n - oldlen + vlen + 1);
+                    if (!nt) return t;
+                    memmove(nt + off + vlen, nt + off + oldlen, tail + 1);
+                    memcpy(nt + off, val, vlen);
+                    *n = (DWORD)(*n - oldlen + vlen);
+                    return nt;
+                }
+                return t;
+            }
+        }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+    return t;
+}
+
 int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     (void)inst; (void)prev; (void)show;
@@ -619,16 +653,18 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
     }
     CloseHandle(g_pak);
 
-    // "-window": play in a window (dgVoodoo FullScreenMode = false)
-    if (windowed) {
+    // dgVoodoo.conf in the run folder: "-window" sets FullScreenMode = false. FPSLimit stays 0:
+    // the dynamic pacer in fifa98net.dll is the frame limiter (it follows the refresh of the monitor
+    // under the game window, including a refresh change while playing; a static dgVoodoo FPSLimit
+    // cannot follow that). Test hook FIFA98_DGV_FPS=<hz> writes FPSLimit, to measure dgVoodoo's own limiter.
+    if (windowed || GetEnvironmentVariableA("FIFA98_DGV_FPS", 0, 0)) {
         char conf[MAX_PATH]; snprintf(conf, sizeof conf, "%s\\dgVoodoo.conf", g_run);
         DWORD n; uint8_t *b = read_file(conf, &n);
         if (b) {
-            char *t = realloc(b, n + 2); t[n] = 0;      // room for "true" -> "false"
-            char *k = strstr(t, "\nFullScreenMode");     // the setting itself, at the start of a line
-            if (k) k++;
-            char *v = k ? strstr(k, "true") : NULL;
-            if (v && !memchr(k, '\n', v - k)) { memmove(v + 5, v + 4, n - (v + 4 - t) + 1); memcpy(v, "false", 5); n += 1; }
+            char *t = realloc(b, n + 2); t[n] = 0;
+            if (windowed) t = conf_set_value(t, &n, "FullScreenMode", "false");
+            char ov[32];
+            if (GetEnvironmentVariableA("FIFA98_DGV_FPS", ov, sizeof ov) && ov[0]) t = conf_set_value(t, &n, "FPSLimit", ov);
             write_file(conf, t, n);
             free(t);
         }
