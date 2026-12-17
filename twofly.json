@@ -2,7 +2,7 @@
   "id": "fifa-98",
   "title": "FIFA 98",
   "type": "mod",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "requires_vanilla": {
     "files": ["fifartwc.exe"],
     "sha256": { "fifartwc.exe": "580F577FE4E5E844D79C70DC54F6642E8E6DE161C64FFA50EDCC57D207106C15" },

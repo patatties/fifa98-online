@@ -49,10 +49,22 @@ if (-not (Test-Path (Join-Path $origFe 'MODNET.ALL'))) {
     New-Item -ItemType Directory -Force $origFe | Out-Null
     Copy-Item (Join-Path $game 'FEPACK\MODNET.ALL') $origFe
 }
+if (-not (Test-Path (Join-Path $origFe 'MAINMENU.ALL'))) {
+    New-Item -ItemType Directory -Force $origFe | Out-Null
+    Copy-Item (Join-Path $game 'FEPACK\MAINMENU.ALL') $origFe
+}
 & (Join-Path $tool 'bin\out\petool.exe') mktitle (Join-Path $origFe 'MODNET.ALL') (Join-Path $game 'FEPACK\MAINMENU.ALL') (Join-Path $game 'FEPACK\PENALTY.ALL') (Join-Path $out 'FEPACK\MODNET.ALL') multiplayer | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'title graphic failed' }
 Install-Built (Join-Path $out 'FEPACK\MODNET.ALL') (Join-Path $game 'FEPACK\MODNET.ALL')
 Write-Host 'built multiplayer title graphic'
+
+# Small mod version in the main menu: stamped into the red panel behind the EA logo (menulogo.fsh of
+# MAINMENU.ALL), like part of the menu artwork, so it shows in every mode and at every resolution.
+$modVer = "mod v$version"
+& (Join-Path $tool 'bin\out\petool.exe') stamp (Join-Path $origFe 'MAINMENU.ALL') menulogo.fsh (Join-Path $out 'FEPACK\MAINMENU.ALL') $modVer 240 35 11 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'version label failed' }
+Install-Built (Join-Path $out 'FEPACK\MAINMENU.ALL') (Join-Path $game 'FEPACK\MAINMENU.ALL')
+Write-Host "built main menu version label ($modVer)"
 
 # ---- FIFA98.exe: launcher + archive (mod/launcher, mod/net/pak.h, mod/net/vfs.c), output in dist\ (never in git)
 # dist\full\FIFA98.exe   the whole game in one exe (EA files inside: for yourself, not for sharing)
@@ -122,7 +134,7 @@ foreach ($f in $ours + 'fifartwc.exe', 'EACSND.dll') { $m += "raw|$f|$(Src $f)|x
 # diffs to them (mod/launcher/launcher.c, full_rewrite). Never extracted, never read by the game.
 $m += "raw|_original\fifartwc.exe|$(Join-Path $game 'fifartwc_origineel.exe')"
 foreach ($f in Get-ChildItem (Join-Path $game '_original\COMMON') -File) { $m += "raw|_original\COMMON\$($f.Name)|$($f.FullName)" }
-$m += "raw|_original\FEPACK\MODNET.ALL|$(Join-Path $game '_original\FEPACK\MODNET.ALL')"
+foreach ($f in 'MODNET.ALL', 'MAINMENU.ALL') { $m += "raw|_original\FEPACK\$f|$(Join-Path $game "_original\FEPACK\$f")" }
 foreach ($d in $dataDirs) {
     foreach ($f in Get-ChildItem (Join-Path $game $d) -Recurse -File) {
         $x = if ($d -eq 'thrash') { '|x' } else { '' }
@@ -138,6 +150,7 @@ $m += 'orig|EACSND.dll|x'
 foreach ($f in Get-ChildItem (Join-Path $game 'thrash') -File) { $m += "orig|$(Rel $f)|x" }
 foreach ($f in Get-ChildItem (Join-Path $game '_original\COMMON') -File) { $m += "diff|COMMON\$($f.Name)|$($f.FullName)|$(Src "COMMON\$($f.Name)")" }
 $m += "diff|FEPACK\MODNET.ALL|$(Join-Path $game '_original\FEPACK\MODNET.ALL')|$(Src 'FEPACK\MODNET.ALL')"
+$m += "diff|FEPACK\MAINMENU.ALL|$(Join-Path $game '_original\FEPACK\MAINMENU.ALL')|$(Src 'FEPACK\MAINMENU.ALL')"
 $manPatch = Join-Path $launcherDir 'build\patch.manifest'; Set-Content $manPatch $m -Encoding utf8
 
 foreach ($kind in 'full', 'patch') {

@@ -124,3 +124,4 @@ Flow today: Main Menu → *Modem/Network* → (*Modem Connect* | *Network Connec
 - [x] Rule in CLAUDE.md + `mod/release.ps1` refuses a release without notes (English, plain text, New/Changed/Fixed, one line per change)
 - [x] Notes of v0.4.0 and v0.3.0 rewritten as lists; v0.2.2 stray BOM removed (text only, tags/assets untouched)
 - [x] 0.4.1 (2026-12-17): version info resource in FIFA98.exe (patch + full), twofly.json in mod and repack, repack end product copied to repack\dist, project moved to C:\DEV\GamesDev\fifa-98.
+- [x] 0.4.2 (2026-12-17): small mod version in the main menu (menulogo.fsh of MAINMENU.ALL, stamped at build time by petool `stamp`); ultrawide assessed: the engine is fixed 640x480 4:3 (Glide), dgVoodoo `ScalingMode = stretched_4_3` + `KeepWindowAspectRatio = true` scales with the aspect kept and pillarboxes 21:9/32:9 — no stretch; native 21:9 rendering would need engine/UI rework and is documented as a deliberate limitation (README "What you get").

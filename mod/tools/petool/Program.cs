@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using Iced.Intel;
 
@@ -49,6 +50,15 @@ if (mode == "fsh2bmp")
         Fsh.WriteBmp(p, img.W, img.H, img.Argb);
         Console.WriteLine($"{img.Name} type {img.Type:X2} {img.W}x{img.H} -> {p}");
     }
+    return;
+}
+if (mode == "stamp")
+{
+    // stamp <ALL> <member.fsh> <out.ALL> <text> <x> <y> <px> [preview.bmp]
+    // Draws small text into an image of an EA BIGF archive (8-bit palette or 16-bit RGB565), e.g. the
+    // mod version in the main menu logo panel. Text is rendered with GDI (Arial, antialiased) and
+    // blended into the image in its own pixel format.
+    Stamp.Run(args[1], args[2], args[3], args[4], int.Parse(args[5]), int.Parse(args[6]), int.Parse(args[7]), args.Length > 8 ? args[8] : null);
     return;
 }
 if (mode == "mktitle")
@@ -286,6 +296,127 @@ static class Fsh
         f.Write((ushort)0x4D42); f.Write(size); f.Write(0); f.Write(54);
         f.Write(40); f.Write(w); f.Write(-h); f.Write((ushort)1); f.Write((ushort)32); f.Write(0); f.Write(w * h * 4); f.Write(2835); f.Write(2835); f.Write(0); f.Write(0);
         foreach (var px in argb) f.Write(px | 0xFF000000u);
+    }
+}
+
+static class Stamp
+{
+    static class G
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct BITMAPINFOHEADER
+        {
+            public int biSize, biWidth, biHeight; public short biPlanes, biBitCount; public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+        }
+        [StructLayout(LayoutKind.Sequential)] public struct BITMAPINFO { public BITMAPINFOHEADER bmiHeader; public uint bmiColors; }
+        [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr dc);
+        [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+        [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr o);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFontW(int h, int w, int esc, int orient, int weight, uint italic, uint underline, uint strike, uint charset, uint outPrec, uint clipPrec, uint quality, uint pitch, string face);
+        [DllImport("gdi32.dll")] public static extern IntPtr CreateDIBSection(IntPtr dc, ref BITMAPINFO bmi, uint usage, out IntPtr bits, IntPtr sect, uint off);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern bool TextOutW(IntPtr dc, int x, int y, string s, int n);
+        [DllImport("gdi32.dll")] public static extern int SetBkMode(IntPtr dc, int mode);
+        [DllImport("gdi32.dll")] public static extern uint SetTextColor(IntPtr dc, uint col);
+        [DllImport("gdi32.dll")] public static extern bool GdiFlush();
+    }
+
+    // white text on black, 32-bit top-down DIB; returns alpha (0..255) per pixel in a w x h box
+    static byte[,] Render(string text, int px, out int tw, out int th)
+    {
+        int w = 240, h = 40;
+        IntPtr screen = G.GetDC(IntPtr.Zero), dc = G.CreateCompatibleDC(screen);
+        var bmi = new G.BITMAPINFO();
+        bmi.bmiHeader.biSize = Marshal.SizeOf<G.BITMAPINFOHEADER>();
+        bmi.bmiHeader.biWidth = w; bmi.bmiHeader.biHeight = -h; bmi.bmiHeader.biPlanes = 1; bmi.bmiHeader.biBitCount = 32;
+        IntPtr bits;
+        IntPtr bmp = G.CreateDIBSection(dc, ref bmi, 0, out bits, IntPtr.Zero, 0);
+        var zeros = new byte[w * h * 4]; Marshal.Copy(zeros, 0, bits, zeros.Length);
+        IntPtr old = G.SelectObject(dc, bmp);
+        IntPtr font = G.CreateFontW(-px, 0, 0, 0, 700, 1, 0, 0, 0, 0, 0, 4 /*ANTIALIASED_QUALITY*/, 0, "Arial");
+        IntPtr oldFont = G.SelectObject(dc, font);
+        G.SetBkMode(dc, 1 /*TRANSPARENT*/); G.SetTextColor(dc, 0x00FFFFFF);
+        G.TextOutW(dc, 0, 0, text, text.Length);
+        G.GdiFlush();
+        var raw = new byte[w * h * 4]; Marshal.Copy(bits, raw, 0, raw.Length);
+        int x0 = w, x1 = -1, y0 = h, y1 = -1;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++)
+        {
+            int i = (y * w + x) * 4; if (raw[i] == 0 && raw[i + 1] == 0 && raw[i + 2] == 0) continue;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        G.SelectObject(dc, oldFont); G.SelectObject(dc, old); G.DeleteObject(font); G.DeleteObject(bmp); G.DeleteDC(dc); G.ReleaseDC(IntPtr.Zero, screen);
+        if (x1 < x0) { tw = 1; th = 1; return new byte[1, 1]; }
+        tw = x1 - x0 + 1; th = y1 - y0 + 1;
+        var a = new byte[tw, th];
+        for (int y = 0; y < th; y++) for (int x = 0; x < tw; x++)
+        {
+            int i = ((y + y0) * w + (x + x0)) * 4;
+            a[x, y] = (byte)Math.Max(raw[i], Math.Max(raw[i + 1], raw[i + 2]));
+        }
+        return a;
+    }
+
+    public static void Run(string allPath, string member, string outPath, string text, int x, int y, int px, string? preview)
+    {
+        var all = Ea.Load(allPath);
+        int fshOff = -1, fshSize = 0;
+        foreach (var (n, o, s) in Ea.Bigf(all)) if (n == member) { fshOff = o; fshSize = s; break; }
+        if (fshOff < 0) throw new Exception($"{member} not found in {allPath}");
+        var fsh = all[fshOff..(fshOff + fshSize)];
+        var img = Fsh.Read(fsh).FirstOrDefault() ?? throw new Exception("no image in " + member);
+        int w = img.W, h = img.H;
+        var a = Render(text, px, out int tw, out int th);
+        var pix = (uint[])img.Argb.Clone();
+        // shadow (1 px down-right), then the text in white
+        for (int pass = 0; pass < 2; pass++)
+            for (int yy = 0; yy < th; yy++) for (int xx = 0; xx < tw; xx++)
+            {
+                float al = a[xx, yy] / 255f * (pass == 0 ? 0.75f : 1f);
+                if (al <= 0.01f) continue;
+                int dx = x + xx + (pass == 0 ? 1 : 0), dy = y + yy + (pass == 0 ? 1 : 0);
+                if (dx < 0 || dx >= w || dy < 0 || dy >= h) continue;
+                uint b = pix[dy * w + dx];
+                int tr = pass == 0 ? 0 : 255, tg = pass == 0 ? 0 : 255, tb = pass == 0 ? 0 : 255;
+                int r = (int)(al * tr + (1 - al) * (b >> 16 & 255)), g = (int)(al * tg + (1 - al) * (b >> 8 & 255)), bl = (int)(al * tb + (1 - al) * (b & 255));
+                pix[dy * w + dx] = 0xFF000000u | (uint)r << 16 | (uint)g << 8 | (uint)bl;
+            }
+        if (img.Pal != null && img.Type == 0x7B)
+        {
+            for (int i = 0; i < w * h; i++)
+            {
+                if (pix[i] == img.Argb[i]) continue;
+                int best = 0, bd = int.MaxValue;
+                for (int k = 0; k < 256; k++)
+                {
+                    uint p = img.Pal[k];
+                    int dr = (int)(p >> 16 & 255) - (int)(pix[i] >> 16 & 255), dg = (int)(p >> 8 & 255) - (int)(pix[i] >> 8 & 255), db = (int)(p & 255) - (int)(pix[i] & 255);
+                    int dd = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+                    if (dd < bd) { bd = dd; best = k; }
+                }
+                all[fshOff + img.PixOff + i] = (byte)best;
+                pix[i] = img.Pal[best];
+            }
+        }
+        else if (img.Type == 0x7B)
+        {
+            for (int i = 0; i < w * h; i++) if (pix[i] != img.Argb[i]) all[fshOff + img.PixOff + i] = (byte)(pix[i] >> 16 & 255);
+        }
+        else if (img.Type == 0x78)
+        {
+            for (int i = 0; i < w * h; i++)
+            {
+                if (pix[i] == img.Argb[i]) continue;
+                uint c = pix[i]; int r5 = (int)((c >> 16 & 255) * 31 / 255), g6 = (int)((c >> 8 & 255) * 63 / 255), b5 = (int)((c & 255) * 31 / 255);
+                ushort v = (ushort)(r5 << 11 | g6 << 5 | b5);
+                all[fshOff + img.PixOff + i * 2] = (byte)(v & 255); all[fshOff + img.PixOff + i * 2 + 1] = (byte)(v >> 8);
+            }
+        }
+        else throw new Exception($"image type {img.Type:X} not supported");
+        File.WriteAllBytes(outPath, all);
+        if (preview != null) Fsh.WriteBmp(preview, w, h, pix);
+        Console.WriteLine($"{member}: stamped \"{text}\" ({tw}x{th} at {x},{y}) -> {outPath}");
     }
 }
 

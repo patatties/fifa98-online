@@ -1,0 +1,5 @@
+New:
+- The main menu now shows the mod version in small letters (mod v0.4.2) in the red panel next to the EA SPORTS logo, handy for troubleshooting.
+
+Changed:
+- None.
