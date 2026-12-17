@@ -31,7 +31,13 @@ if ($exists) {
 }
 "uploaded FIFA98.exe $version ($commit) to $target release '$tag'"
 
-# and a copy next to the other games in OneDrive\Games\Games (W:\GamesDev\AGENTS.md 3.1); one exe, so loose in that folder
+# the repack end product also lives in C:\DEV\GamesDev\fifa-98\repack\dist (outside git)
+$repackDist = Join-Path (Split-Path -Parent $Repo) 'repack\dist'
+New-Item -ItemType Directory -Force $repackDist | Out-Null
+Copy-Item $exe (Join-Path $repackDist 'FIFA98.exe') -Force
+"copied FIFA98.exe to $repackDist"
+
+# and a copy next to the other games in OneDrive\Games\Games (C:\DEV\GamesDev\AGENTS.md 3.1); one exe, so loose in that folder
 $od = @($env:OneDriveCommercial, $env:OneDriveConsumer, $env:OneDrive, (Join-Path $env:USERPROFILE 'OneDrive')) |
     Where-Object { $_ -and (Test-Path (Join-Path $_ 'Games\Games')) } | Select-Object -First 1
 if (-not $od) { throw 'OneDrive\Games\Games not found' }

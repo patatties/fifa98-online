@@ -1,0 +1,3 @@
+New:
+- FIFA98.exe (the full one-file game and the small patch exe) now shows its version in the Windows file properties.
+- The project now lives in the C:\DEV\GamesDev\fifa-98 layout; the OneDrive copy is built from the same release.

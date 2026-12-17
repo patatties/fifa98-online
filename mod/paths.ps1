@@ -1,4 +1,4 @@
-# Where things live (W:\GamesDev\AGENTS.md, section 3): this repo is W:\GamesDev\fifa-98\mod,
+# Where things live (C:\DEV\GamesDev\AGENTS.md, section 3): this repo is C:\DEV\GamesDev\fifa-98\mod,
 # the game install it builds against is ..\work\game and build output goes to ..\work\dist (never in git).
 # $env:FIFA98_GAME overrides the game folder. Without a work\game next to the repo, the repo root is the game folder.
 $Repo = Split-Path -Parent $PSScriptRoot

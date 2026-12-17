@@ -6,21 +6,21 @@ The user talks to you in Dutch. Answer in Dutch. Code, comments, commits and doc
 **This repo is PUBLIC.** Never commit EA's game files, a full build, or personal data (Steam IDs, names from
 logs or screenshots). The `.gitignore` is a whitelist.
 
-## Workplace (W:\GamesDev\AGENTS.md)
+## Workplace (C:\DEV\GamesDev\AGENTS.md)
 
-The base rules for every game are in `W:\GamesDev\AGENTS.md`; read and follow them. They win over this file where
-the two differ. This game's fixed name is `fifa-98` (see `W:\GamesDev\GAMES.md`). Work only in:
+The base rules for every game are in `C:\DEV\GamesDev\AGENTS.md`; read and follow them. They win over this file where
+the two differ. This game's fixed name is `fifa-98` (see `C:\DEV\GamesDev\GAMES.md`). Work only in:
 
-- `W:\GamesDev\fifa-98\mod\`: this repo (`patatties/fifa98-online`, not renamed for now: the v0.4.0 updaters
+- `C:\DEV\GamesDev\fifa-98\mod\`: this repo (`patatties/fifa98-online`, not renamed for now: the v0.4.0 updaters
   look for that name).
-- `W:\GamesDev\fifa-98\work\`: never in git. `work\game\` is the game install the build reads and patches
+- `C:\DEV\GamesDev\fifa-98\work\`: never in git. `work\game\` is the game install the build reads and patches
   (`fifartwc_origineel.exe`, `_original\`, EA's data); `work\dist\full` and `work\dist\patch` hold the builds.
   `mod\paths.ps1` sets these paths for every script (`$env:FIFA98_GAME` overrides the game folder).
-- `W:\GamesDev\fifa-98\repack\`: empty for now; the full build still lives in this repo.
+- `C:\DEV\GamesDev\fifa-98\repack\`: empty for now; the full build still lives in this repo.
 - The full build goes to `OneDrive\Games\Games\FIFA98.exe`, nowhere else. State goes to
   `Documents\My Games\FIFA 98\`.
 
-Never create other folders for this game (no copies on `F:\`, loose in `W:\` or in OneDrive). Variants are branches.
+Never create other folders for this game (no copies on `F:\`, loose in `C:\DEV\` or in OneDrive). Variants are branches.
 
 ## Start of every session
 
@@ -29,7 +29,7 @@ Read [goal.md](goal.md) and [to-do.md](to-do.md), then continue with the first o
 Then check the private tracker `patatties/gamesdev-tracker` for open issues with label `game:fifa-98` or the older
 label `fifa98`: `gh api "repos/patatties/gamesdev-tracker/issues?labels=game:fifa-98&state=open"` (and the same with
 `fifa98`). Its README explains the workflow. Requests from TwoFly carry `from:twofly`; requests to TwoFly get
-`for:twofly` (template in `W:\GamesDev\AGENTS.md` 4b).
+`for:twofly` (template in `C:\DEV\GamesDev\AGENTS.md` 4b).
 
 ## Requests from other projects (gamesdev-tracker)
 

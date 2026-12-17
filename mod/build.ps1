@@ -62,9 +62,43 @@ $launcherExe = Join-Path $launcherDir 'build\FIFA98-launcher.exe'
 New-Item -ItemType Directory -Force (Split-Path $launcherExe) | Out-Null
 $ErrorActionPreference = 'Continue'
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
-$res = Join-Path $launcherDir 'build\launcher-res.o'     # icon (mod\launcher\fifa98.ico, made by make-icon.ps1)
+$res = Join-Path $launcherDir 'build\launcher-res.o'     # icon + version resource (version from mod\VERSION)
+$vv = @($version -split '\.' | ForEach-Object { [int]($_ -replace '[^0-9].*$', '') })
+while ($vv.Count -lt 4) { $vv += 0 }
+$verNum = $vv[0..3] -join ','
+$rcText = @"
+1 ICON "fifa98.ico"
+1 VERSIONINFO
+FILEVERSION $verNum
+PRODUCTVERSION $verNum
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "patatties"
+      VALUE "FileDescription", "FIFA 98 Online"
+      VALUE "FileVersion", "$version"
+      VALUE "InternalName", "FIFA98"
+      VALUE "OriginalFilename", "FIFA98.exe"
+      VALUE "ProductName", "FIFA 98 Online"
+      VALUE "ProductVersion", "$version"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"@
+Set-Content (Join-Path $launcherDir 'build\launcher.rc') $rcText -Encoding ASCII
 Push-Location $launcherDir   # llvm-rc finds fifa98.ico relative to the current folder
-& (Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-windres.exe') launcher.rc -o $res 2>&1 | ForEach-Object { "$_" }
+& (Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-windres.exe') 'build\launcher.rc' -o $res 2>&1 | ForEach-Object { "$_" }
 Pop-Location
 if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = 'Stop'; throw 'launcher resources failed' }
 & $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $res -lshell32 -lwinhttp -lbcrypt 2>&1 | ForEach-Object { "$_" }
