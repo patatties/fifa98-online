@@ -1,0 +1,6 @@
+Fixed:
+- FIFA98.exe now updates itself in a folder it cannot write to: the new version is kept in Documents\My Games\FIFA 98\cache\update and started from there, and moved next to FIFA98.exe once the folder is writable again.
+- Updates now also check the SHA-256 in the release's checksums.txt, besides GitHub's own digest of the download.
+
+Changed:
+- None.

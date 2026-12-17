@@ -25,7 +25,7 @@ your friend finds it in the list and joins. No IPX tools, no port forwarding, no
 - **Clean sound**: the echo and crackle of the old sound engine are gone (DSOAL / OpenAL Soft).
 - **Alt+Tab and the Windows key work** again, and the mouse is free when you switch to another window.
 - **Your progress stays yours:** names, options and saves live in `Documents\My Games\FIFA 98`.
-- **Version at a glance:** the main menu shows the mod version in small letters (`mod v0.4.3`) next to the
+- **Version at a glance:** the main menu shows the mod version in small letters (`mod v0.4.4`) next to the
   EA SPORTS logo, for troubleshooting and testing.
 
 **Multiplayer in the game itself**
@@ -65,7 +65,7 @@ Your installation stays exactly as it was: FIFA98.exe changes nothing in the gam
 registry. It brings its own copies of dgVoodoo, DSOAL and the Steam API, applies the mod to the game while it starts,
 and cleans up after itself when you quit. To remove the mod, delete FIFA98.exe.
 
-**FIFA98.exe updates itself.** At every start it checks for a new release here and, if there is one, takes it before the game starts. Everybody plays the same version without thinking about it. A FIFA98.exe with the whole game inside updates itself too: it downloads only the ~3 MB release (checked by SHA-256) and rebuilds itself from it, keeping the game's own files; if anything fails, the old exe stays and the game starts as it was. Updates are off with `-noupdate` (this start), a file named `no-update` in `Documents\My Games\FIFA 98`, or `FIFA98_NOUPDATE=1`.
+**FIFA98.exe updates itself.** At every start it checks for a new release here and, if there is one, takes it before the game starts. Everybody plays the same version without thinking about it. A FIFA98.exe with the whole game inside updates itself too: it downloads only the ~3 MB release (checked by SHA-256 against both the release's `checksums.txt` and GitHub's asset digest) and rebuilds itself from it, keeping the game's own files; if anything fails, the old exe stays and the game starts as it was. If the folder of FIFA98.exe cannot be written (for example Program Files), the new version is kept in `Documents\My Games\FIFA 98\cache\update` and started from there, and moved next to FIFA98.exe once the folder is writable again. Updates are off with `-noupdate` (this start), a file named `no-update` in `Documents\My Games\FIFA 98`, or `FIFA98_NOUPDATE=1`.
 
 **Steam** is only needed for playing over the internet: have Steam running and logged in when you start the game.
 Without Steam you play on your LAN. (The mod uses Steam's test app for now, so your friends see you as playing
