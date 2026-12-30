@@ -11,7 +11,7 @@ $vis = gh repo view $target --json visibility --jq .visibility
 if ($vis -ne 'PRIVATE') { throw "$target is $vis, not PRIVATE: not uploading" }
 if (git -C $repo status --porcelain) { throw 'Commit your changes first' }
 
-if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build.ps1') }
+if (-not $NoBuild) { & (Join-Path $PSScriptRoot 'build.ps1') -Sign }
 $exe = Join-Path $Dist 'full\FIFA98.exe'
 $version = (Get-Content (Join-Path $PSScriptRoot 'VERSION') -Raw).Trim()
 $commit = git -C $repo rev-parse --short HEAD

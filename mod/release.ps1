@@ -23,7 +23,7 @@ $twofly = Join-Path $Repo 'twofly.json'
 $twoflyVersion = (Get-Content $twofly -Raw | ConvertFrom-Json).version
 if ($twoflyVersion -ne $version) { throw "twofly.json says version $twoflyVersion, mod\VERSION says ${version}: update both" }
 
-& (Join-Path $PSScriptRoot 'build.ps1')
+& (Join-Path $PSScriptRoot 'build.ps1') -Sign
 $exe = Join-Path $Dist 'patch\FIFA98.exe'
 
 # stage the release assets: patch FIFA98.exe, checksums.txt (SHA-256 of each asset) and twofly.json

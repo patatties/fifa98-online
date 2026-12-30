@@ -1,5 +1,7 @@
 ﻿# Rebuilds fifartwc.exe from the original exe + mod\patches\fifartwc.patch,
 # and fifa98net.dll (LAN/Steam transports) from mod\net with the portable llvm-mingw in mod\tools\llvm-mingw.
+# -Sign: a release, our fifa98net.dll is signed before it is packed
+param([switch]$Sign, [string]$SignTool = "C:\DEV\GamesDev\twofly\tools\sign.ps1")
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'paths.ps1')   # sets $Repo, $Game, $Work, $Dist
 $orig = Join-Path $game 'fifartwc_origineel.exe'
@@ -29,6 +31,11 @@ $ErrorActionPreference = 'Continue'   # compiler warnings go to stderr
 & $cc -O2 -Wall -shared -s -static "-DFIFA98_VERSION_RAW=$version" -o (Join-Path $out 'fifa98net.dll') (Join-Path $PSScriptRoot 'net\fifa98net.c') -lws2_32 -lshlwapi -lshell32 -lwinmm 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'fifa98net.dll build failed' }
+if ($Sign) {
+    # Our own program is signed before anything is packed or hashed: every byte written to it later breaks the signature.
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $SignTool (Join-Path $out 'fifa98net.dll')
+    if ($LASTEXITCODE) { throw "signing failed or is not set up (exit $LASTEXITCODE): no release without signatures" }
+}
 Install-Built (Join-Path $out 'fifa98net.dll') (Join-Path $game 'fifa98net.dll')
 Write-Host 'built fifa98net.dll'
 
