@@ -54,6 +54,8 @@ TwoFly shows each GitHub release's notes as **What's new** on the game's card, a
   `- ` line per change. No Markdown headings, bold, pictures or links that the reader must open.
 - Build details, commit hashes and install steps come after that, or go in the README.
 - Pass the notes with `-NotesFile` (or `-Notes`) to `mod\release.ps1`; it refuses a release without notes.
+- After the release is on GitHub, never before it, put it on the signed update list as well:
+  `python C:\DEV\GamesDev\_tools\r2\updates.py publish fifa98-online`. The game asks that list first and GitHub second.
 - Fixing old notes: change only the text (never tags, assets or the latest/pre-release state), and only what the
   commits clearly show.
 

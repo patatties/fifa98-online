@@ -189,6 +189,9 @@ Raise the version in `mod\VERSION`, commit, then:
 
 This builds everything and publishes `dist\patch\FIFA98.exe` as GitHub release `v<version>`. Every player's FIFA98.exe picks it up at its next start (the update log is `Documents\My Games\FIFA 98\logs\update.log`).
 
+After the release is on GitHub, never before it, put it on the signed update list as well:
+`python C:\DEV\GamesDev\_tools\r2\updates.py publish fifa98-online`. The game asks that list first and GitHub second. Test: `mod\test\update-list-test.py`.
+
 ### How the multiplayer works
 
 FIFA 98 has a transport registry for its network code; its menu lists the registered transports. The DLL registers

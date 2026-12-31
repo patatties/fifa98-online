@@ -19,7 +19,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shlobj.h>
-#include <winhttp.h>
+#include "updlist.h"
 #include <bcrypt.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -150,7 +150,7 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
 }
 
 // ---------------------------------------------------------------- self-update
-// Every start asks GitHub for the latest public release: the patch FIFA98.exe (~3 MB, only our own
+// Every start asks our signed update list, else GitHub (updatelist.h), for the latest public release: the patch FIFA98.exe (~3 MB, only our own
 // work, no EA files). A newer one is downloaded and checked: GitHub's SHA-256 digest of the asset, the
 // archive footer and the CRC of every file in it.
 //  - Patch build: the download *is* the new FIFA98.exe.
@@ -160,7 +160,7 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
 //    downloaded; the EA files never come from the internet.
 // Then <exe> -> <exe>.old, <exe>.new -> <exe> (a running exe may be renamed; on failure the old exe is put
 // back) and the new exe starts with the same command line and FIFA98_SELFUPDATED=1, so one start never
-// updates twice. Offline, slow (2.5 s), no write access, no disk space: the game starts as it is.
+// updates twice. Offline, slow (about 10 s for the list and GitHub together), no write access, no disk space: the game starts as it is.
 // Off: -noupdate, a file "no-update" in Documents\My Games\FIFA 98, or FIFA98_NOUPDATE=1.
 // Test: FIFA98_UPDATE_URL = the URL of a releases/latest JSON (http allowed): mod\test\update-test.ps1.
 
@@ -171,7 +171,7 @@ static uint8_t *entry_bytes(uint32_t i, DWORD *n)
 #else
 #define FIFA98_VERSION "0.0.0"
 #endif
-#define UPDATE_API L"https://api.github.com/repos/patatties/fifa98-online/releases/latest"
+#define UPDATE_API "https://api.github.com/repos/patatties/fifa98-online/releases/latest"
 
 static void ulog(const char *fmt, ...)
 {
@@ -180,40 +180,6 @@ static void ulog(const char *fmt, ...)
     fprintf(g_ulog, "%04d-%02d-%02d %02d:%02d:%02d ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     va_list ap; va_start(ap, fmt); vfprintf(g_ulog, fmt, ap); va_end(ap);
     fputc('\n', g_ulog); fflush(g_ulog);
-}
-
-// GET an http(s) URL; returns malloc'ed body (0-terminated) or NULL
-static uint8_t *https_get(const wchar_t *url, DWORD *size, DWORD timeout_ms)
-{
-    URL_COMPONENTSW uc = { sizeof uc };
-    wchar_t host[256], path[2048];
-    uc.lpszHostName = host; uc.dwHostNameLength = 256; uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
-    if (!WinHttpCrackUrl(url, 0, 0, &uc)) return NULL;
-    uint8_t *body = NULL; DWORD len = 0, cap = 0;
-    HINTERNET s = WinHttpOpen(L"FIFA98-Online-Updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, NULL, NULL, 0);
-    if (!s) return NULL;
-    WinHttpSetTimeouts(s, timeout_ms, timeout_ms, timeout_ms, timeout_ms * 4);
-    HINTERNET c = WinHttpConnect(s, host, uc.nPort, 0);
-    HINTERNET r = NULL;
-    if (c) r = WinHttpOpenRequest(c, L"GET", path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                  uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
-    DWORD status = 0, sl = sizeof status;
-    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, NULL, 0, 0, 0) && WinHttpReceiveResponse(r, NULL) &&
-        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, NULL, &status, &sl, NULL) && status == 200) {
-        for (;;) {
-            DWORD avail = 0, got = 0;
-            if (!WinHttpQueryDataAvailable(r, &avail) || !avail) break;
-            if (len + avail + 1 > cap) { cap = (len + avail + 1) * 2; body = realloc(body, cap); }
-            if (!WinHttpReadData(r, body + len, avail, &got) || !got) break;
-            len += got;
-        }
-        if (!body) body = malloc(1);
-    }
-    if (r) WinHttpCloseHandle(r);
-    if (c) WinHttpCloseHandle(c);
-    WinHttpCloseHandle(s);
-    if (body) { body[len] = 0; *size = len; }
-    return body;
 }
 
 static int version_cmp(const char *a, const char *b)   // "1.2.3" (a leading 'v' is ignored)
@@ -294,11 +260,12 @@ static char g_new_version[32];
 // checksums.txt from the same release; 0 = no (usable) answer
 static int latest_release(char *tag, char *url, char *sha, char *csum_url, size_t csum_n)
 {
-    wchar_t api[1024] = UPDATE_API;
-    char env[1024];
-    if (GetEnvironmentVariableA("FIFA98_UPDATE_URL", env, sizeof env)) MultiByteToWideChar(CP_UTF8, 0, env, -1, api, 1024);
+    char api[1024] = UPDATE_API, env[1024], dir[MAX_PATH];
+    if (GetEnvironmentVariableA("FIFA98_UPDATE_URL", env, sizeof env)) snprintf(api, sizeof api, "%s", env);
     DWORD n = 0;
-    char *json = (char *)https_get(api, &n, 2500);
+    snprintf(dir, sizeof dir, "%s\\cache", g_saves);
+    ul_start(dir, ulog, g_update_only);
+    char *json = ul_feed(api, FALSE, &n);        // the signed update list first, GitHub second (updatelist.h)
     if (!json) { ulog("update check: no answer (offline?), version %s", FIFA98_VERSION); return 0; }
     tag[0] = url[0] = sha[0] = csum_url[0] = 0;
     json_str(json, "tag_name", tag, 32);
@@ -320,11 +287,9 @@ static int latest_release(char *tag, char *url, char *sha, char *csum_url, size_
 // downloads checksums.txt of the release and returns the SHA-256 listed for asset_name
 static int fetch_checksums(const char *url, const char *asset_name, char out[65])
 {
-    wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
     DWORD n = 0;
-    char *t = (char *)https_get(wurl, &n, 6000);
+    char *t = (char *)ul_get(url, &n, 65536, NULL);
     if (!t) { ulog("checksums.txt: download failed"); return 0; }
-    if (n > 65536) { ulog("checksums.txt: too large (%lu bytes)", (unsigned long)n); free(t); return 0; }
     out[0] = 0;
     for (char *line = t; line && *line; ) {
         char *next = strchr(line, '\n'); if (next) *next++ = 0;
@@ -353,8 +318,7 @@ static int fetch_checksums(const char *url, const char *asset_name, char out[65]
 // checksums.txt; returns it (malloc'ed) or NULL
 static uint8_t *download_patch(const char *url, const char *sha, const char *csum_sha, DWORD *n)
 {
-    wchar_t wurl[1024]; MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
-    uint8_t *x = https_get(wurl, n, 15000);
+    uint8_t *x = ul_get(url, n, 64u << 20, NULL);
     if (!x || *n < 4096 || *n > 64u << 20) { ulog("download failed (%lu bytes)", x ? (unsigned long)*n : 0ul); free(x); return NULL; }
     char h[65];
     if (!sha[0]) { ulog("the release gives no SHA-256 for FIFA98.exe: not used"); free(x); return NULL; }

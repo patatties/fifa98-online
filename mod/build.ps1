@@ -120,7 +120,11 @@ Push-Location $launcherDir   # llvm-rc finds fifa98.ico relative to the current 
 & (Join-Path $PSScriptRoot 'tools\llvm-mingw\bin\i686-w64-mingw32-windres.exe') 'build\launcher.rc' -o $res 2>&1 | ForEach-Object { "$_" }
 Pop-Location
 if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = 'Stop'; throw 'launcher resources failed' }
-& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $res -lshell32 -lwinhttp -lbcrypt 2>&1 | ForEach-Object { "$_" }
+# the signed update list (updatelist.h, C++)
+$updlist = Join-Path $launcherDir 'build\updlist.o'
+& ($cc -replace 'clang\.exe$', 'clang++.exe') -O2 -Wall -Wextra -Wno-unused-function -c -o $updlist (Join-Path $launcherDir 'updlist.cpp') 2>&1 | ForEach-Object { "$_" }
+if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = 'Stop'; throw 'updlist.cpp build failed' }
+& $cc -O2 -Wall -mwindows -s -static "-DFIFA98_VERSION_RAW=$version" -o $launcherExe (Join-Path $launcherDir 'launcher.c') $updlist $res -lshell32 -lwinhttp -lbcrypt -lc++ -lunwind 2>&1 | ForEach-Object { "$_" }
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'launcher build failed' }
 
