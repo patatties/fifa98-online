@@ -149,8 +149,9 @@ class Test:
         g = CLOSED if gh == 'closed' else s.url['g']; api = {'download': 'f/', 'releases': 'api/releases', 'releases/latest': 'api/releases/latest'}[self.form]
         e.update(USERPROFILE=h, APPDATA=h + r'\AppData\Roaming', LOCALAPPDATA=h + r'\AppData\Local', TEMP=t, TMP=t, **self.more(h)); e[self.var] = g + api
         if lst != 'off': e.update({self.pre + 'UPDATES': CLOSED if lst == 'closed' else s.url['l'], self.pre + 'UPDATES_KEY': self.key.public, self.pre + 'UPDATES_GITHUB': g + 'f/'})
-        at = {p: os.path.getsize(p) for p in self.logs(h)}; r = run(self.root + '\\', exe or self.exe, '' if self.swat else args, e)
-        self.text = '\n'.join(open(p, encoding='utf-8', errors='replace').read()[at.get(p, 0) if os.path.getsize(p) >= at.get(p, 0) else 0:] for p in self.logs(h)); self.time = r[1]; return r[0]
+        at = {p: rd(p) for p in self.logs(h)}; r = run(self.root + '\\', exe or self.exe, '' if self.swat else args, e)
+        new = {p: rd(p) for p in self.logs(h)}      # one log goes on, another starts again
+        self.text = '\n'.join((b[len(at[p]):] if p in at and b.startswith(at[p]) else b).decode('utf-8', 'replace') for p, b in new.items()); self.time = r[1]; return r[0]
     def logs(self, h): return [os.path.join(r, f) for r, _, fs in os.walk(h) for f in fs if f.endswith('.log')]
     def is_at(self, v): return version(self.exe) == v
     def fresh(self): shutil.copyfile(self.base, self.exe); [os.remove(os.path.join(self.root, 'game', f)) for f in os.listdir(self.root + r'\game') if f != os.path.basename(self.exe)]
