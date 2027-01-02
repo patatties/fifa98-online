@@ -1,0 +1,2 @@
+Fixed:
+- Starting with -host lan no longer advertises the game on Steam. Use -host steam to include Steam players.

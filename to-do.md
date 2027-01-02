@@ -7,6 +7,10 @@ and raw IPX go away.
 Rules: change only files inside the game folder (no registry, no installed shims).
 Do not commit EA game files (the `.gitignore` whitelists our own files only).
 
+## Pending verification
+
+- [ ] 0.4.7: verify direct LAN Friendly hosting and a guest joining on the packaged game. The offline host-privacy test checks DLL loading and visibility flags, not lobby entry.
+
 ## Done
 
 - [x] Memory check fixed in the exe (GlobalMemoryStatus overflow at >2 GB RAM → "initmem - INSUFFICIENT MEMORY")

@@ -212,6 +212,7 @@ static int net_players(void);
 enum { AUTO_OFF, AUTO_HOST, AUTO_JOIN };
 static struct {
     int kind, stage, tries;
+    int lan_only;                   // direct LAN host: no Steam for this process
     int steam;                      // join: target is a Steam host (else LAN)
     int friends_only;               // host: friends-only Steam lobby
     uint32_t ip;                    // join lan: the host's IPv4 address (network order)
@@ -1266,11 +1267,12 @@ static void auto_init(void)
     char v[128];
     if (GetEnvironmentVariableA("FIFA98_HOST", v, sizeof v)) {
         g_auto.kind = AUTO_HOST;
+        g_auto.lan_only = !_stricmp(v, "lan");
         char who[16] = "";
-        GetEnvironmentVariableA("FIFA98_WHO", who, sizeof who);
+        if (!g_auto.lan_only) GetEnvironmentVariableA("FIFA98_WHO", who, sizeof who);
         g_private = !_stricmp(who, "private");
         g_auto.friends_only = !_stricmp(who, "friends") || g_private;
-        logf("auto: host (%s), open to %s", v, g_private ? "invited players only (Steam)" : g_auto.friends_only ? "friends only" : "everyone");
+        logf("auto: host (%s), open to %s", v, g_auto.lan_only ? "LAN only" : g_private ? "invited players only (Steam)" : g_auto.friends_only ? "friends only" : "everyone");
         if (_stricmp(v, "lan") && _stricmp(v, "steam")) logf("auto: unknown -host value \"%s\", hosting anyway", v);
     } else if (GetEnvironmentVariableA("FIFA98_JOIN", v, sizeof v)) {
         g_auto.kind = AUTO_JOIN;
@@ -1540,6 +1542,7 @@ static void patch_call(uintptr_t at, void *to, uintptr_t expect_target)
 static int steam_start(void)
 {
     static int tried;
+    if (g_auto.lan_only) return 0;   // both window registration and network menu initialization
     if (!tried) { tried = 1; steam_init(); }
     return st.ready;
 }

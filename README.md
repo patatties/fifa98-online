@@ -102,8 +102,8 @@ public games all appear there.
 | `-window` | Play in a window. |
 | `-noupdate` | Skip the update check at this start. |
 | `--update-only` | Update FIFA98.exe and exit, without starting the game and without any window. Works for both builds. Exit code `0`: up to date or updated; `1`: update failed (offline, bad download, no disk space); `2`: updates are off (`-noupdate`, the `no-update` file or `FIFA98_NOUPDATE=1`). The result is in `logs\update.log`. |
-| `-host lan` / `-host steam` | Go straight to the lobby of a new game (Friendly) that you host. Both values host the same game: players on your LAN and over Steam can join it. |
-| `-who all` / `-who friends` / `-who private` | With `-host`: who can find the game over Steam: everyone (default), only your Steam friends, or only players you invite (an invite-only lobby that no list shows; use **Invite Friend** in the lobby). On LAN everyone in the network sees the game. |
+| `-host lan` / `-host steam` | Go straight to the lobby of a new game (Friendly) that you host. From 0.4.7, `-host lan` keeps Steam off for this run. `-host steam` still allows LAN players too. Earlier releases may advertise either choice on Steam. |
+| `-who all` / `-who friends` / `-who private` | With `-host steam`: who can find the game over Steam: everyone (default), only your Steam friends, or only players you invite (an invite-only lobby that no list shows; use **Invite Friend** in the lobby). On LAN everyone in the network sees the game. |
 | `-join lan:<ip>` | Go straight into the lobby of the game hosted at that address (or computer name). |
 | `-join steam:<id>` | Go straight into the lobby of a Steam host: the host's SteamID64, or the Steam lobby id. |
 | `-name <name>` | Your player name for this session (use quotes for a name with spaces). |
